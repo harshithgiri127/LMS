@@ -3,7 +3,7 @@
 # pointers (enabled/address/path/role/version/kubernetesMountPath) and the
 # image tag at deploy time — do NOT commit those here.
 
-replicaCount: 3
+replicaCount: 1
 
 vault:
   files:
