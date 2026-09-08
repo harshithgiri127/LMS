@@ -1,0 +1,878 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: Snapdeal Learning Hub API specification
+servers:
+  - url: /api
+    description: Base API path
+tags:
+  - name: health
+    description: Health operations
+  - name: auth
+    description: Authentication operations
+  - name: employees
+    description: Employee operations
+  - name: courses
+    description: Course and module operations
+  - name: progress
+    description: Learning progress operations
+  - name: assessments
+    description: Assessment and PKT operations
+  - name: notifications
+    description: Notifications and announcements
+
+paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      description: Returns server health status
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+
+  /auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Sign in with an assigned CX user ID and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Login"
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResult"
+        "401":
+          description: Invalid credentials
+
+  /auth/request-otp:
+    post:
+      operationId: requestOtp
+      tags: [auth]
+      summary: Request OTP for employee ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OtpRequest"
+      responses:
+        "200":
+          description: OTP sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OtpRequestResult"
+        "404":
+          description: Employee not found
+
+  /auth/verify-otp:
+    post:
+      operationId: verifyOtp
+      tags: [auth]
+      summary: Verify OTP and get JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OtpVerify"
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResult"
+        "400":
+          description: Invalid or expired OTP
+
+  /auth/me:
+    get:
+      operationId: getMe
+      tags: [auth]
+      summary: Get current authenticated employee
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Employee"
+        "401":
+          description: Unauthorized
+
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: Logout current session
+      responses:
+        "200":
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessMessage"
+
+  /employees:
+    get:
+      operationId: listEmployees
+      tags: [employees]
+      summary: List all employees (admin/manager)
+      parameters:
+        - name: departmentId
+          in: query
+          schema:
+            type: ["integer", "null"]
+        - name: role
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: search
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: List of employees
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Employee"
+
+  /employees/{id}:
+    get:
+      operationId: getEmployee
+      tags: [employees]
+      summary: Get employee by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Employee
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Employee"
+        "404":
+          description: Not found
+
+  /dashboard/summary:
+    get:
+      operationId: getDashboardSummary
+      tags: [progress]
+      summary: Get dashboard summary for current employee
+      responses:
+        "200":
+          description: Dashboard summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardSummary"
+
+  /courses:
+    get:
+      operationId: listCourses
+      tags: [courses]
+      summary: List all courses
+      responses:
+        "200":
+          description: List of courses
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Course"
+
+  /courses/{id}:
+    get:
+      operationId: getCourse
+      tags: [courses]
+      summary: Get course with modules
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Course with modules
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CourseDetail"
+        "404":
+          description: Not found
+
+  /modules/{id}:
+    get:
+      operationId: getModule
+      tags: [courses]
+      summary: Get module with lessons
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Module with lessons
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModuleDetail"
+        "404":
+          description: Not found
+
+  /progress/my:
+    get:
+      operationId: getMyProgress
+      tags: [progress]
+      summary: Get current employee learning progress
+      responses:
+        "200":
+          description: Progress list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/LessonProgress"
+
+  /progress/lesson:
+    post:
+      operationId: updateLessonProgress
+      tags: [progress]
+      summary: Mark lesson progress
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LessonProgressInput"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LessonProgress"
+
+  /notifications/my:
+    get:
+      operationId: getMyNotifications
+      tags: [notifications]
+      summary: Get notifications for current employee
+      responses:
+        "200":
+          description: Notifications
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Notification"
+
+  /notifications/{id}/read:
+    post:
+      operationId: markNotificationRead
+      tags: [notifications]
+      summary: Mark a notification as read
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Marked read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessMessage"
+
+  /announcements:
+    get:
+      operationId: listAnnouncements
+      tags: [notifications]
+      summary: List active announcements
+      responses:
+        "200":
+          description: Announcements
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Announcement"
+
+  /assessments/my:
+    get:
+      operationId: getMyAssessments
+      tags: [assessments]
+      summary: Get assessments for current employee's modules
+      responses:
+        "200":
+          description: Assessments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Assessment"
+
+  /pkt/start:
+    post:
+      operationId: startPktSession
+      tags: [assessments]
+      summary: Start a new PKT session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PktSessionStart"
+      responses:
+        "201":
+          description: PKT session started with questions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PktSession"
+
+  /pkt/submit:
+    post:
+      operationId: submitPktAnswer
+      tags: [assessments]
+      summary: Submit an answer for PKT question
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PktAnswerInput"
+      responses:
+        "200":
+          description: Answer result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PktAnswerResult"
+
+  /pkt/history:
+    get:
+      operationId: getPktHistory
+      tags: [assessments]
+      summary: Get PKT history for current employee
+      responses:
+        "200":
+          description: PKT history
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PktSessionSummary"
+
+  /leaderboard:
+    get:
+      operationId: getLeaderboard
+      tags: [progress]
+      summary: Get leaderboard for current batch/department
+      responses:
+        "200":
+          description: Leaderboard entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/LeaderboardEntry"
+
+components:
+  schemas:
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+      required:
+        - status
+
+    SuccessMessage:
+      type: object
+      properties:
+        message:
+          type: string
+      required:
+        - message
+
+    OtpRequest:
+      type: object
+      required: [employeeId]
+      properties:
+        employeeId:
+          type: string
+
+    Login:
+      type: object
+      required: [employeeId, password]
+      properties:
+        employeeId:
+          type: string
+        password:
+          type: string
+
+    OtpRequestResult:
+      type: object
+      required: [message, maskedPhone]
+      properties:
+        message:
+          type: string
+        maskedPhone:
+          type: string
+
+    OtpVerify:
+      type: object
+      required: [employeeId, otp]
+      properties:
+        employeeId:
+          type: string
+        otp:
+          type: string
+
+    AuthResult:
+      type: object
+      required: [token, employee]
+      properties:
+        token:
+          type: string
+        employee:
+          $ref: "#/components/schemas/Employee"
+
+    Employee:
+      type: object
+      required: [id, employeeId, name, role, email, phone, departmentId, joiningDate, createdAt]
+      properties:
+        id:
+          type: integer
+        employeeId:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+          enum: [employee, trainer, manager, admin, super_admin]
+        email:
+          type: string
+        phone:
+          type: string
+        departmentId:
+          type: integer
+        departmentName:
+          type: ["string", "null"]
+        trainerName:
+          type: ["string", "null"]
+        batchName:
+          type: ["string", "null"]
+        joiningDate:
+          type: string
+        avatarUrl:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+
+    DashboardSummary:
+      type: object
+      required: [modulesCompleted, modulesTotal, pktAvgScore, ticketAccuracy, certificatesEarned, learningHoursToday, currentStreak, overallProgressPct, weeklyProgressPct, videosCompleted]
+      properties:
+        modulesCompleted:
+          type: integer
+        modulesTotal:
+          type: integer
+        pktAvgScore:
+          type: number
+        ticketAccuracy:
+          type: number
+        certificatesEarned:
+          type: integer
+        learningHoursToday:
+          type: number
+        currentStreak:
+          type: integer
+        overallProgressPct:
+          type: number
+        weeklyProgressPct:
+          type: number
+        videosCompleted:
+          type: integer
+        todayTargetVideos:
+          type: integer
+        todayDoneVideos:
+          type: integer
+        todayTargetPkt:
+          type: integer
+        todayDonePkt:
+          type: integer
+        todayTargetTickets:
+          type: integer
+        todayDoneTickets:
+          type: integer
+
+    Course:
+      type: object
+      required: [id, title, description, category, totalModules, totalDurationMins, isPublished, createdAt]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+        thumbnailUrl:
+          type: ["string", "null"]
+        totalModules:
+          type: integer
+        totalDurationMins:
+          type: integer
+        isPublished:
+          type: boolean
+        createdAt:
+          type: string
+
+    CourseDetail:
+      type: object
+      required: [id, title, description, category, totalModules, totalDurationMins, isPublished, createdAt, modules]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+        thumbnailUrl:
+          type: ["string", "null"]
+        totalModules:
+          type: integer
+        totalDurationMins:
+          type: integer
+        isPublished:
+          type: boolean
+        createdAt:
+          type: string
+        modules:
+          type: array
+          items:
+            $ref: "#/components/schemas/Module"
+
+    Module:
+      type: object
+      required: [id, courseId, title, description, order, totalLessons, durationMins]
+      properties:
+        id:
+          type: integer
+        courseId:
+          type: integer
+        title:
+          type: string
+        description:
+          type: string
+        order:
+          type: integer
+        totalLessons:
+          type: integer
+        durationMins:
+          type: integer
+        isLocked:
+          type: boolean
+
+    ModuleDetail:
+      type: object
+      required: [id, courseId, title, description, order, totalLessons, durationMins, lessons]
+      properties:
+        id:
+          type: integer
+        courseId:
+          type: integer
+        title:
+          type: string
+        description:
+          type: string
+        order:
+          type: integer
+        totalLessons:
+          type: integer
+        durationMins:
+          type: integer
+        isLocked:
+          type: boolean
+        lessons:
+          type: array
+          items:
+            $ref: "#/components/schemas/Lesson"
+
+    Lesson:
+      type: object
+      required: [id, moduleId, title, type, order, durationMins]
+      properties:
+        id:
+          type: integer
+        moduleId:
+          type: integer
+        title:
+          type: string
+        description:
+          type: ["string", "null"]
+        type:
+          type: string
+          enum: [video, pdf, quiz, ticket_sim]
+        videoUrl:
+          type: ["string", "null"]
+        videoThumbnailUrl:
+          type: ["string", "null"]
+        pdfUrl:
+          type: ["string", "null"]
+        order:
+          type: integer
+        durationMins:
+          type: integer
+
+    LessonProgress:
+      type: object
+      required: [id, employeeId, lessonId, status, progressPct, createdAt]
+      properties:
+        id:
+          type: integer
+        employeeId:
+          type: integer
+        lessonId:
+          type: integer
+        lessonTitle:
+          type: ["string", "null"]
+        moduleId:
+          type: ["integer", "null"]
+        status:
+          type: string
+          enum: [not_started, in_progress, completed]
+        progressPct:
+          type: integer
+        lastPositionSecs:
+          type: integer
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+
+    LessonProgressInput:
+      type: object
+      required: [lessonId, status, progressPct]
+      properties:
+        lessonId:
+          type: integer
+        status:
+          type: string
+          enum: [not_started, in_progress, completed]
+        progressPct:
+          type: integer
+        lastPositionSecs:
+          type: integer
+
+    Notification:
+      type: object
+      required: [id, employeeId, title, body, type, isRead, createdAt]
+      properties:
+        id:
+          type: integer
+        employeeId:
+          type: integer
+        title:
+          type: string
+        body:
+          type: string
+        type:
+          type: string
+          enum: [announcement, new_video, assessment_due, certificate_earned, sop_update, general]
+        isRead:
+          type: boolean
+        createdAt:
+          type: string
+
+    Announcement:
+      type: object
+      required: [id, title, body, priority, createdAt]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        body:
+          type: string
+        priority:
+          type: string
+          enum: [low, medium, high, urgent]
+        category:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+        expiresAt:
+          type: ["string", "null"]
+
+    Assessment:
+      type: object
+      required: [id, moduleId, moduleTitle, title, totalQuestions, passMark, durationMins, isCompleted]
+      properties:
+        id:
+          type: integer
+        moduleId:
+          type: integer
+        moduleTitle:
+          type: string
+        title:
+          type: string
+        totalQuestions:
+          type: integer
+        passMark:
+          type: integer
+        durationMins:
+          type: integer
+        isCompleted:
+          type: boolean
+        lastScore:
+          type: ["integer", "null"]
+        attempts:
+          type: integer
+
+    PktSessionStart:
+      type: object
+      required: [moduleId]
+      properties:
+        moduleId:
+          type: integer
+
+    PktSession:
+      type: object
+      required: [id, moduleId, moduleName, questions, startedAt]
+      properties:
+        id:
+          type: integer
+        moduleId:
+          type: integer
+        moduleName:
+          type: string
+        questions:
+          type: array
+          items:
+            $ref: "#/components/schemas/PktQuestion"
+        startedAt:
+          type: string
+
+    PktQuestion:
+      type: object
+      required: [id, text, options]
+      properties:
+        id:
+          type: integer
+        text:
+          type: string
+        options:
+          type: array
+          items:
+            type: string
+        difficulty:
+          type: string
+          enum: [easy, medium, hard]
+
+    PktAnswerInput:
+      type: object
+      required: [sessionId, questionId, selectedOption]
+      properties:
+        sessionId:
+          type: integer
+        questionId:
+          type: integer
+        selectedOption:
+          type: integer
+
+    PktAnswerResult:
+      type: object
+      required: [isCorrect, correctOption, explanation]
+      properties:
+        isCorrect:
+          type: boolean
+        correctOption:
+          type: integer
+        explanation:
+          type: string
+        score:
+          type: ["number", "null"]
+
+    PktSessionSummary:
+      type: object
+      required: [id, moduleId, moduleName, score, totalQuestions, correct, completedAt]
+      properties:
+        id:
+          type: integer
+        moduleId:
+          type: integer
+        moduleName:
+          type: string
+        score:
+          type: number
+        totalQuestions:
+          type: integer
+        correct:
+          type: integer
+        completedAt:
+          type: string
+
+    LeaderboardEntry:
+      type: object
+      required: [rank, employeeId, employeeName, departmentName, overallScore, pktAvg, ticketAccuracy, modulesCompleted]
+      properties:
+        rank:
+          type: integer
+        employeeId:
+          type: integer
+        employeeName:
+          type: string
+        departmentName:
+          type: string
+        avatarUrl:
+          type: ["string", "null"]
+        overallScore:
+          type: number
+        pktAvg:
+          type: number
+        ticketAccuracy:
+          type: number
+        modulesCompleted:
+          type: integer

@@ -1,0 +1,11 @@
+apiVersion: v2
+name: snapdeal-learning-hub
+description: |
+  Snapdeal Learning Hub (CX LMS). A single-container web service: one Node
+  process serves the Express API (/api/*) and the built React SPA. Training
+  videos stream from a private S3 bucket via short-lived presigned URLs.
+  Secrets (DB, session, AWS/S3) come from Vault via the Secrets Store CSI
+  driver (env.properties).
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

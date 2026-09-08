@@ -1,0 +1,108 @@
+{{- $fullname := include "snapdeal-learning-hub.fullname" . -}}
+{{- $v := .Values.vault | default dict -}}
+{{- $vaultOn := false -}}
+{{- if hasKey $v "enabled" }}{{ $vaultOn = $v.enabled }}{{ end -}}
+{{- $envFile := "env.properties" -}}
+{{- if $v.files }}{{ $envFile = (first $v.files) }}{{ end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "snapdeal-learning-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  replicas: {{ .Values.replicaCount | default 2 }}
+  selector:
+    matchLabels:
+      {{- include "snapdeal-learning-hub.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "snapdeal-learning-hub.selectorLabels" . | nindent 8 }}
+      {{- if $vaultOn }}
+      annotations:
+        byo-platform/vault-bundle: {{ printf "%s@%v" $v.path $v.version | quote }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}-sa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy | default "IfNotPresent" }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -a
+              {{- if $vaultOn }}
+              if [ -f /mnt/sdapp/{{ $envFile }} ]; then
+                while IFS='=' read -r k val || [ -n "$k" ]; do
+                  case "$k" in ''|'#'*) continue ;; esac
+                  export "$k=$val"
+                done < /mnt/sdapp/{{ $envFile }}
+              fi
+              {{- end }}
+              set +a
+              exec node --enable-source-maps /app/dist/index.mjs
+          ports:
+            - name: http
+              containerPort: {{ .Values.containerPort | default 8080 }}
+          env:
+            {{- range $k, $val := .Values.env }}
+            - name: {{ $k }}
+              value: {{ tpl (toString $val) $ | quote }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.path | default "/api/healthz" }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.initialDelaySeconds | default 15 }}
+            periodSeconds: {{ .Values.probes.periodSeconds | default 10 }}
+            timeoutSeconds: {{ .Values.probes.timeoutSeconds | default 3 }}
+            failureThreshold: {{ .Values.probes.failureThreshold | default 3 }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.path | default "/api/healthz" }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.initialDelaySeconds | default 15 }}
+            periodSeconds: {{ .Values.probes.periodSeconds | default 10 }}
+            timeoutSeconds: {{ .Values.probes.timeoutSeconds | default 3 }}
+            failureThreshold: {{ .Values.probes.failureThreshold | default 3 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if $vaultOn }}
+            - name: vault-config
+              mountPath: /mnt/sdapp
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if $vaultOn }}
+        - name: vault-config
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: {{ printf "%s-vault-v%s" .Release.Name ($v.version | toString) | quote }}
+        {{- end }}

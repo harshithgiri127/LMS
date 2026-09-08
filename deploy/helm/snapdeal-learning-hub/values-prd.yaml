@@ -1,0 +1,14 @@
+# Production overlay for snapdeal-learning-hub.
+# Only what differs per environment. The BYO pipeline injects the Vault
+# pointers (enabled/address/path/role/version/kubernetesMountPath) and the
+# image tag at deploy time — do NOT commit those here.
+
+replicaCount: 3
+
+vault:
+  files:
+    - env.properties
+
+resources:
+  requests: { cpu: 250m, memory: 512Mi }
+  limits:   { memory: 1Gi }
