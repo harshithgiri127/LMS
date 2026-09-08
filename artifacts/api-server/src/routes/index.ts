@@ -1,0 +1,40 @@
+import { Router, type IRouter } from "express";
+import healthRouter from "./health";
+import authRouter from "./auth";
+import employeesRouter from "./employees";
+import dashboardRouter from "./dashboard";
+import coursesRouter from "./courses";
+import videosRouter from "./videos";
+import progressRouter from "./progress";
+import notificationsRouter from "./notifications";
+import assessmentsRouter from "./assessments";
+import pktRouter from "./pkt";
+import leaderboardRouter from "./leaderboard";
+import attendanceRouter from "./attendance";
+import profileRouter from "./profile";
+import tollGateRouter from "./toll-gate";
+import voicePracticeRouter from "./voice-practice";
+import trainerDashboardRouter from "./trainer-dashboard";
+import adminProgressRouter from "./admin-progress";
+
+const router: IRouter = Router();
+
+router.use(healthRouter);
+router.use(authRouter);
+router.use(employeesRouter);
+router.use(dashboardRouter);
+router.use(coursesRouter);
+router.use(videosRouter);
+router.use(progressRouter);
+router.use(notificationsRouter);
+router.use(assessmentsRouter);
+router.use(pktRouter);
+router.use(leaderboardRouter);
+router.use(attendanceRouter);
+router.use(profileRouter);
+router.use(tollGateRouter);
+router.use(voicePracticeRouter);
+router.use(trainerDashboardRouter);
+router.use(adminProgressRouter);
+
+export default router;

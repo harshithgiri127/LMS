@@ -1,0 +1,18 @@
+snapdeal-learning-hub installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+Deployment : {{ include "snapdeal-learning-hub.fullname" . }}  (replicas: {{ .Values.replicaCount | default 2 }})
+Service    : {{ include "snapdeal-learning-hub.fullname" . }}  ({{ .Values.service.type | default "ClusterIP" }} :{{ .Values.service.port | default 80 }} -> {{ .Values.service.targetPort | default 8080 }})
+Image      : {{ .Values.image.repository }}:{{ .Values.image.tag }}
+Health     : {{ .Values.probes.path | default "/api/healthz" }}
+{{- $v := .Values.vault | default dict }}
+Vault      : {{ if and (hasKey $v "enabled") $v.enabled }}ENABLED (deployment/data/{{ $v.path }} @ v{{ $v.version }}, file {{ first $v.files }}){{ else }}DISABLED{{ end }}
+
+Check rollout:
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "snapdeal-learning-hub.fullname" . }}
+
+Port-forward and hit the health endpoint:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "snapdeal-learning-hub.fullname" . }} 8080:{{ .Values.service.port | default 80 }}
+  curl -fsS http://127.0.0.1:8080{{ .Values.probes.path | default "/api/healthz" }}
+
+Tail logs:
+  kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/component=web --tail=200 -f

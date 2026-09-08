@@ -1,0 +1,24 @@
+chart:
+  path: deploy/helm/snapdeal-learning-hub
+
+release:
+  name: snapdeal-learning-hub
+  namespace: learning
+
+build:
+  enabled: true
+  repo: sd-learning-hub
+  env_suffix: false
+  watch: "artifacts/ lib/ Dockerfile package.json pnpm-lock.yaml pnpm-workspace.yaml"
+  dockerfile: Dockerfile
+
+secrets:
+  enabled: true
+  path: learning/lms
+
+scan:
+  image_blocking: false
+  source_blocking: false
+
+policy:
+  kyverno_blocking: false

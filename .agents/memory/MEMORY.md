@@ -1,0 +1,8 @@
+- [Snapdeal LMS Architecture](snapdeal-lms-arch.md) — Phase 1 complete; auth flow, DB schema, all API routes, design system, and UI shell built and typechecked clean.
+- [PKT Toll Gate 1](pkt-toll-gate-1.md) — Answers and pass/fail stay blind; learners may view their own latest total score in Achievements.
+- [PKT attendance unlock](pkt-attendance-unlock.md) — One Toll Gate 1 submission unlocks all videos and earns a learner achievement, regardless of score.
+- [Voice Coach result integrity](voice-coach-result-integrity.md) — Trainer-visible practice scores must be calculated from canonical scenario transcripts server-side, never accepted from the browser.
+- [Trainer dashboard access scope](trainer-dashboard-access-scope.md) — Reviewer analytics must stay limited to the trainer’s assigned advisors or manager department.
+- [Database schema push safety](database-schema-push-safety.md) — Do not force Drizzle schema pushes that offer to delete unmanaged analytics records.
+- [CX login deployment bootstrap](cx-login-deployment-bootstrap.md) — Approved CX account hashes must be provisioned into fresh deployment databases without overwriting existing users.
+- [LMS API client authentication](lms-api-client-authentication.md) — Generated protected-query hooks need the LMS JWT supplied in their request options.

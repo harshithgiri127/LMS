@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "$comment": "kube-infra-byo platform baseline, extended for snapdeal-learning-hub. Helm enforces this on install/upgrade/lint/template, so a tenant sees errors at their own `helm lint`. draft-07 is what Helm implements.",
+  "title": "snapdeal-learning-hub chart values",
+  "type": "object",
+  "required": [
+    "resources"
+  ],
+  "properties": {
+    "image": {
+      "type": "object",
+      "required": [
+        "repository",
+        "tag"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Image repository, without the tag."
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "enum": [
+              "latest",
+              "main",
+              "master",
+              "stable"
+            ]
+          },
+          "description": "Immutable tag or digest. Floating tags are rejected: the digest behind them changes without notice, so the release is not reproducible and a rollback does not restore the previous code."
+        },
+        "pullPolicy": {
+          "enum": [
+            "IfNotPresent",
+            "Always",
+            "Never"
+          ],
+          "description": "IfNotPresent for a pinned tag. Always only makes sense with a floating tag, which is not permitted."
+        }
+      }
+    },
+    "replicaCount": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "type": {
+          "enum": ["ClusterIP", "NodePort", "LoadBalancer"]
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "targetPort": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "required": [
+        "requests",
+        "limits"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "requests": {
+          "type": "object",
+          "required": [
+            "cpu",
+            "memory"
+          ],
+          "properties": {
+            "cpu": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "memory": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "required": [
+            "memory"
+          ],
+          "$comment": "A CPU limit is deliberately not required. CPU is compressible, so a limit mostly buys throttling; memory is not, so its limit is mandatory to stop one tenant's leak evicting its neighbours.",
+          "properties": {
+            "cpu": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "memory": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "namespace": {
+      "not": {},
+      "$comment": "\"not\": {} matches nothing, so ANY value here fails validation. The pipeline owns the release namespace (helm --create-namespace).",
+      "description": "NOT ALLOWED. The pipeline owns the release namespace (helm --create-namespace). Remove .Values.namespace and any templates/namespace.yaml from your chart."
+    },
+    "vault": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Vault wiring. These are POINTERS ONLY — never put a secret value in here. Anything under .Values lands in the Helm release object in plaintext.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)+$",
+          "description": "The app's Vault prefix below the mount: <component>/<subcomponent>, e.g. learning/lms. No leading slash, no 'data/' segment - the provider inserts it. Put any file segment in vault.files, not here."
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pipeline-owned KV v2 revision pointer. Do not commit it."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.properties$"
+          },
+          "uniqueItems": true,
+          "description": "Reviewed filename allowlist. CI merges matching config/<path>/<file> and credentials/<path>/<file>; unlisted records are ignored."
+        },
+        "kubernetesMountPath": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Vault Kubernetes auth mount path. Default kubernetes."
+        }
+      }
+    },
+    "serviceAccount": {
+      "type": "object",
+      "properties": {
+        "create": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string",
+          "not": {
+            "const": "default"
+          },
+          "description": "Must not be `default`. Identity is what Vault authorises against, so a shared ServiceAccount lets every workload in the namespace read every other workload's secrets."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "Alm94DK41XqyNfleQDIGG"
+uri = "file://exports/snapdeal-learning-hub.tar.gz"
+type = "unspecified"
+title = "Snapdeal Learning Hub - Full Source Code"
+
+[[outputs]]
+id = "zRk-za8mWPnRo2aIWMiVU"
+uri = "file://exports/cx-login-credentials.csv"
+type = "table"
+title = "CX Login Credentials"
+description = "15 unique CX User IDs and passwords. Keep this file private and share each row only with its assigned learner."
