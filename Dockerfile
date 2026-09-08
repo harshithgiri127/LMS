@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # =====================================================================
-# Snapdeal Learning Hub — single-container image
+# Snapdeal Learning Hub   — single-container image
 #
 # One Node process serves BOTH the Express API (/api/*) and the built
 # React/Vite SPA (everything else, with client-side routing fallback).
