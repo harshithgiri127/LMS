@@ -59,14 +59,15 @@ export function getS3Client(config: S3Config): S3Client {
 }
 
 /**
- * Validates a caller-supplied object key so we only ever sign safe media keys
- * that live under the configured prefix. This prevents path traversal and
- * signing of arbitrary objects in the bucket.
+ * Validates a caller-supplied (relative) video key. The frontend sends a key
+ * relative to the configured prefix (e.g. "ED_intro.mp4"); the prefix is added
+ * separately by resolveObjectKey. This guards against path traversal and only
+ * allows known media extensions.
  */
 const KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/\- ]*$/;
 const ALLOWED_EXTENSIONS = [".mp4", ".webm", ".mov", ".m4v"];
 
-export function isValidVideoKey(key: string, prefix: string): boolean {
+export function isValidVideoKey(key: string): boolean {
   if (!key || key.length > 512) return false;
   if (key.includes("..")) return false;
   if (key.startsWith("/")) return false;
@@ -75,7 +76,17 @@ export function isValidVideoKey(key: string, prefix: string): boolean {
   const lower = key.toLowerCase();
   if (!ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext))) return false;
 
-  if (prefix.length > 0 && !key.startsWith(prefix)) return false;
-
   return true;
+}
+
+/**
+ * Resolves the full S3 object key by applying the configured prefix to a
+ * relative key. Idempotent: if the caller already included the prefix, it is
+ * not added twice. This makes S3_VIDEO_PREFIX a pure config knob — changing it
+ * needs only a config/Vault update and a pod restart, not a frontend rebuild.
+ */
+export function resolveObjectKey(key: string, prefix: string): string {
+  if (!prefix) return key;
+  if (key === prefix || key.startsWith(prefix)) return key;
+  return `${prefix}${key}`;
 }

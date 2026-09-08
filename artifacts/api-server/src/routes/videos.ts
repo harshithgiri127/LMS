@@ -6,6 +6,7 @@ import {
   getS3Config,
   getS3Client,
   isValidVideoKey,
+  resolveObjectKey,
 } from "../lib/s3";
 import { logger } from "../lib/logger";
 
@@ -36,14 +37,16 @@ router.get("/videos/play-url", requireAuth, async (req: AuthRequest, res) => {
     return;
   }
 
-  if (!isValidVideoKey(key, config.prefix)) {
+  if (!isValidVideoKey(key)) {
     res.status(400).json({ error: "Invalid video key." });
     return;
   }
 
+  const objectKey = resolveObjectKey(key, config.prefix);
+
   try {
     const client = getS3Client(config);
-    const command = new GetObjectCommand({ Bucket: config.bucket, Key: key });
+    const command = new GetObjectCommand({ Bucket: config.bucket, Key: objectKey });
     const url = await getSignedUrl(client, command, {
       expiresIn: config.expiresInSeconds,
     });
@@ -52,7 +55,7 @@ router.get("/videos/play-url", requireAuth, async (req: AuthRequest, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.json({ url, expiresIn: config.expiresInSeconds });
   } catch (err) {
-    logger.error({ err, key }, "Failed to presign video URL");
+    logger.error({ err, key: objectKey }, "Failed to presign video URL");
     res.status(500).json({ error: "Could not generate video URL." });
   }
 });
