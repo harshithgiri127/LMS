@@ -1,5 +1,4 @@
 # Snapdeal Learning Hub — In-house deployment
-
 This repository contains the complete LMS source:
 
 - `artifacts/lms` — React/Vite frontend
