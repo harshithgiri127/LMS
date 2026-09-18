@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { useListCourses, useGetMyProgress } from "@workspace/api-client-react";
 import useAuth from "@/hooks/use-auth";
-import { Play, Clock, CheckCircle2, Lock, X, Download, ChevronRight, Check, Trophy } from "lucide-react";
+import { Play, CheckCircle2, Lock, X, Download, ChevronRight, ChevronDown, Check, Trophy, Bot, Sparkles, Send, User } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ const CATEGORIES = [
   { label: "Pre-Delivery", value: "Pre-Delivery" },
   { label: "Post-Delivery", value: "Post-Delivery" },
   { label: "ED", value: "ED" },
+  { label: "Win-back", value: "Win-back" },
 ];
 
 const COURSE_CATEGORY_MAP: Record<string, string> = {
@@ -37,6 +39,10 @@ interface Video {
   requiresCompletion?: boolean;
   quizMode?: "replay-on-wrong";
   quizTitle?: string;
+  // Optional real-world "Case Scenario" video, uploaded separately from the main video.
+  // Plays as a continuation step inside the same player after the main video (and quiz, if
+  // any) finishes -- never as its own separate entry in the video list.
+  caseScenarioVideoKey?: string;
 }
 
 interface QuizQuestion {
@@ -74,123 +80,509 @@ const ED_QUIZ: QuizQuestion[] = [
   },
 ];
 
-const INTERNAL_TEAM_QUIZ: QuizQuestion[] = [
-  {
-    id: 101,
-    text: "Where should internal team emails be sent from?",
-    options: [
-      "Gmail",
-      "Kapture using Compose Email",
-      "Customer's email",
-      "Personal email",
-    ],
-    correctIndex: 1,
-    explanation: "Internal team emails should be sent from Kapture using the Compose Email option so the communication stays within the approved ticket workflow.",
-  },
-  {
-    id: 102,
-    text: "Which template should be selected for internal team communication?",
-    options: [
-      "Customer Support",
-      "Refund Template",
-      "Internal Email",
-      "Escalation Closure",
-    ],
-    correctIndex: 2,
-    explanation: "Select the Internal Email template so the message follows the correct format for communication with internal stakeholders.",
-  },
-  {
-    id: 103,
-    text: "What should you do with the customer's email ID before sending an internal email?",
-    options: [
-      "Keep it in CC",
-      "Move it to BCC",
-      "Remove it from the To field",
-      "Forward it to the internal team",
-    ],
-    correctIndex: 2,
-    explanation: "Remove the customer's email ID from the To field before sending an internal email to keep the internal communication separate from the customer.",
-  },
-  {
-    id: 104,
-    text: "Why should Gmail not be used separately for internal ticket communication?",
-    options: [
-      "Gmail cannot send emails",
-      "It delays the response",
-      "Other stakeholders may not have visibility of the communication and resolution",
-      "Customers cannot receive emails",
-    ],
-    correctIndex: 2,
-    explanation: "Using Gmail separately can prevent other stakeholders from seeing the communication and resolution, reducing visibility on the ticket.",
-  },
-];
-
+// Full 15-question pool for "Introduction to Escalation Desk" -- real content from the
+// trainer's ED Questionnaire document. 8 questions are randomly drawn from this pool (with
+// options also shuffled) fresh on every single attempt -- see pickRandomQuizSet below.
 const ED_FUNDAMENTALS_QUIZ: QuizQuestion[] = [
   {
-    id: 201,
+    id: 1,
     text: "What is the primary purpose of the Escalation Desk (ED)?",
-    options: [
-      "To handle all customer queries from the beginning",
-      "To resolve complex cases that cannot be closed by 1st-level CX",
-      "To handle only refund-related cases",
-      "To manage delivery partners",
-    ],
+    options: ["To handle only social media queries", "To resolve complex cases that L1 CX could not resolve", "To handle new customer onboarding", "To manage warehouse operations"],
     correctIndex: 1,
-    explanation: "The ED resolves complex cases that the 1st-level CX team cannot close within the standard process.",
+    explanation: "The ED exists to resolve complex cases that Level 1 CX was unable to close.",
   },
   {
-    id: 202,
-    text: "Why is the Escalation Desk needed?",
-    options: [
-      "To reduce the number of customer calls",
-      "To provide a structured and consistent process for resolving escalations",
-      "To replace the 1st-level CX team",
-      "To handle only social media complaints",
-    ],
+    id: 2,
+    text: "Which of the following justifies an escalation being routed to ED?",
+    options: ["Case needs higher authority, deeper expertise, or an SOP exception", "Customer requested a callback", "Order value is above ₹500", "Advisor is busy"],
+    correctIndex: 0,
+    explanation: "Escalations are routed to ED when a case genuinely needs higher authority, deeper expertise, or falls outside standard SOPs.",
+  },
+  {
+    id: 3,
+    text: "Why does the ED follow a structured and consistent process?",
+    options: ["To increase call handling time", "So resolutions are not based on guesswork and customer satisfaction is protected", "To reduce headcount", "To automate all escalations"],
     correctIndex: 1,
-    explanation: "The ED provides a structured and consistent way to investigate, coordinate, and resolve escalated cases.",
+    explanation: "A structured process ensures resolutions aren't guesswork, protecting customer satisfaction.",
   },
   {
-    id: 203,
-    text: "Which of the following can be a source of Escalation Desk cases?",
-    options: [
-      "Grievance Escalation",
-      "CS Manager Escalation",
-      "Social Escalation",
-      "All of the above",
-    ],
-    correctIndex: 3,
-    explanation: "Grievance, CS Manager, and Social Escalations can all become Escalation Desk cases.",
-  },
-  {
-    id: 204,
-    text: "What is the expected resolution timeline for an Escalation Desk case?",
-    options: [
-      "24 hours",
-      "48 hours",
-      "72 hours",
-      "7 days",
-    ],
-    correctIndex: 1,
-    explanation: "The expected resolution timeline for an Escalation Desk case is 48 hours.",
-  },
-  {
-    id: 205,
-    text: "When is a case generally handled by the Escalation Desk?",
-    options: [
-      "When the customer contacts for the first time",
-      "When the case is already resolved",
-      "When the 1st-level CX team cannot resolve the case and it requires higher expertise, authority, or action beyond SOPs",
-      "When the customer wants to place a new order",
-    ],
+    id: 4,
+    text: "Which of the following is NOT a channel through which ED receives escalations?",
+    options: ["L1 Transfer Calls", "NCH (National Consumer Helpline)", "Direct customer walk-ins", "Social Media Escalations"],
     correctIndex: 2,
-    explanation: "Cases move to the ED when they require expertise, authority, or action beyond the 1st-level CX team's SOPs.",
+    explanation: "Direct customer walk-ins are not one of ED's escalation channels.",
+  },
+  {
+    id: 5,
+    text: "L1 Transfer Calls refer to:",
+    options: ["Live calls transferred by Level 1 advisors", "Emails sent by customers", "Calls made by ED directly to customers", "Calls escalated by courier partners"],
+    correctIndex: 0,
+    explanation: "L1 Transfer Calls are live calls transferred by Level 1 advisors.",
+  },
+  {
+    id: 6,
+    text: "NCH stands for:",
+    options: ["National Complaint Handling", "National Consumer Helpline", "National Customer Hub", "National Care Helpline"],
+    correctIndex: 1,
+    explanation: "NCH stands for National Consumer Helpline.",
+  },
+  {
+    id: 7,
+    text: "Which of these is a valid ED escalation source?",
+    options: ["Grievance Escalations", "CS Manager Escalations", "ORM Callbacks", "All of the above"],
+    correctIndex: 3,
+    explanation: "Grievance Escalations, CS Manager Escalations, and ORM Callbacks are all valid ED escalation sources.",
+  },
+  {
+    id: 8,
+    text: "Social Media Escalations include complaints received via:",
+    options: ["Twitter, Instagram, Facebook, and LinkedIn", "Only Twitter", "WhatsApp only", "Email only"],
+    correctIndex: 0,
+    explanation: "Social Media Escalations cover complaints from Twitter, Instagram, Facebook, and LinkedIn.",
+  },
+  {
+    id: 9,
+    text: "OurCare Mailbox is:",
+    options: ["A courier tracking tool", "One of the channels through which ED receives escalation cases", "A refund processing system", "A training platform"],
+    correctIndex: 1,
+    explanation: "OurCare Mailbox is one of the channels through which ED receives escalation cases.",
+  },
+  {
+    id: 10,
+    text: "What is the TAT (Turnaround Time) to close every ED case?",
+    options: ["24 hours", "72 hours", "48 hours", "5 working days"],
+    correctIndex: 2,
+    explanation: "Every ED case must be closed within a 48-hour TAT.",
+  },
+  {
+    id: 11,
+    text: "Regardless of the source channel, what stays constant for ED?",
+    options: ["Resolving with accuracy and closing every case within 48 hours", "Only handling calls, not emails", "Escalating every case further", "No fixed TAT"],
+    correctIndex: 0,
+    explanation: "Regardless of channel, ED must resolve with accuracy and close every case within 48 hours.",
+  },
+  {
+    id: 12,
+    text: "CS Manager Escalations refer to cases that are:",
+    options: ["Escalated directly by Customer Support Managers", "Auto-generated by the system", "Escalated only via social media", "Escalated by courier partners"],
+    correctIndex: 0,
+    explanation: "CS Manager Escalations are cases escalated directly by Customer Support Managers.",
+  },
+  {
+    id: 14,
+    text: "Why is a consistent escalation process important for ED?",
+    options: ["It reduces the need for training", "It ensures resolutions aren't guesswork and protects customer satisfaction", "It increases the number of channels", "It eliminates the need for TAT"],
+    correctIndex: 1,
+    explanation: "A consistent process ensures resolutions aren't guesswork, protecting customer satisfaction.",
+  },
+  {
+    id: 15,
+    text: "Which statement best describes ED's role in the overall CX process?",
+    options: ["ED replaces L1 CX entirely", "ED handles complex escalations needing higher authority or expertise, ensuring structured resolution within 48 hours", "ED only manages social media accounts", "ED has no defined TAT"],
+    correctIndex: 1,
+    explanation: "ED handles complex escalations needing higher authority or expertise, resolving them within a structured 48-hour TAT.",
   },
 ];
 
-function shuffleQuestions(questions: QuizQuestion[]) {
-  return [...questions].sort(() => Math.random() - 0.5);
+
+// ─── Real quiz pools for additional ED videos (each: 15 real questions, 8 randomly
+// drawn + shuffled fresh on every attempt via pickRandomQuizSet) ───────────────────
+const INTERNAL_TEAM_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1001, text: "Why do some escalated cases require coordination with internal teams like SCM or Finance?", options: ["Because the advisor is not trained", "Because the case cannot be resolved by the advisor alone and needs another team's input", "Because the customer requested it", "Because CAPTCHAR requires it for all cases"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1002, text: "What is the important step to remember before sending an internal email?", options: ["Add the customer's email ID to the CC field", "Remove the customer's email ID from the To field", "Mark the email as urgent", "CC the CS Manager"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1003, text: "Why must the customer's email ID be removed before sending an internal email?", options: ["To reduce email size", "To ensure the communication goes only to the intended internal team and protects customer privacy", "To avoid spam filters", "It is not required to remove it"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1004, text: "Which option should be used to contact the relevant internal team?", options: ["Personal Gmail account", "Compose Email option within CAPTCHAR", "WhatsApp", "Phone call only"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1005, text: "What ready-made template does CAPTCHAR provide for internal communication?", options: ["Refund Template", "Internal Email template", "Escalation Template", "Customer Resolution template"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1006, text: "After selecting the internal email template, what should the advisor do?", options: ["Send it immediately without changes", "Update the required details based on the case", "Forward it to the customer first", "Delete the template and write from scratch"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1007, text: "Before clicking send, what must be verified?", options: ["The subject line only", "The recipient", "The customer's phone number", "The case disposition"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1008, text: "Why is using Gmail separately for internal ticket communication restricted?", options: ["Gmail does not support attachments", "Other stakeholders may not have visibility of the communication, who was involved, or what resolution was provided", "Gmail is slower than CAPTCHAR", "It is not restricted, it is allowed"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1009, text: "What is the benefit of using CAPTCHAR for internal email communication?", options: ["Keeps the complete email conversation linked to the customer ticket for better collaboration and tracking", "It sends emails faster than Gmail", "It automatically resolves the case", "It removes the need for SOP"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 1010, text: "Which internal team is mentioned as an example for handling delivery-related issues?", options: ["Finance", "SCM", "HR", "Legal"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1011, text: "Which internal team is mentioned as an example for handling refund-related issues?", options: ["SCM", "Finance", "Marketing", "Warehouse"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1012, text: "What is the correct sequence of steps for escalating to an internal team?", options: ["Compose email → Send → Choose template → Update details", "Open case → Compose email → Choose internal email template → Update details → Remove customer's email ID → Verify recipient → Send", "Verify recipient → Send → Update details", "Choose template → Send → Verify recipient"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1013, text: "What happens if internal ticket communication is done outside CAPTCHAR (e.g., via personal Gmail)?", options: ["Nothing changes, it works the same way", "Stakeholders lose visibility into who was involved and what resolution was provided", "The case gets auto-closed", "The customer receives duplicate emails"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1014, text: "What is the main purpose of following the correct communication process for internal escalations?", options: ["To reduce advisor workload", "To ensure the case is properly tracked and all relevant stakeholders have complete visibility", "To avoid using CAPTCHAR", "To skip SOP requirements"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1015, text: "What is a key risk if the customer's email ID is not removed before sending an internal escalation email?", options: ["The email will not send", "The customer's privacy may be compromised and the email may go to the wrong recipient", "The case will auto-close", "The internal team will not receive the email"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const POINTS_OF_CONTACT_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1101, text: "For a normal pickup or delivery issue, does the Escalation Desk need to send an email to any internal team?", options: ["Yes, always", "No, the ED handles it directly without sending an email", "Only on weekends", "Only for COD orders"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1102, text: "In how many situations do we send an email for pickup/delivery related cases?", options: ["Three", "Two", "Four", "One"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1103, text: "Which of the following are the two situations where an email must be sent for pickup/delivery cases?", options: ["Customer wants to add an alternate number OR change their address", "Customer wants a refund OR replacement", "Customer wants to cancel the order OR track it", "Customer wants a callback OR compensation"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 1104, text: "For pickup-related issues requiring an alternate number or address update, who is the point of contact?", options: ["Rahul Ahir or Shubham", "Sakshi or Deepak", "Manpreet or Nikhil", "Kiran or Shubham"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1105, text: "For delivery-related concerns, what determines the point of contact?", options: ["The order value", "The courier partner", "The customer's location", "The payment mode"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1106, text: "Which POC should be contacted for Ekart-related delivery cases?", options: ["Nikhil", "Manpreet", "Kiran", "Sakshi"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1107, text: "Which POC should be contacted for Delhivery-related delivery cases?", options: ["Manpreet", "Nikhil", "Kiran", "Deepak"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1108, text: "Which POC should be contacted for Shadowfax-related delivery cases?", options: ["Manpreet", "Nikhil", "Kiran", "Rahul Ahir"], correctIndex: 2, explanation: "See the ED training material for this topic." },
+  { id: 1109, text: "For refund-related cases, what determines the point of contact?", options: ["The courier partner", "The payment mode", "The order category", "The customer's identity proof"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1110, text: "Who is the POC for prepaid refund cases?", options: ["Rahul Ahir", "Shubham", "Sakshi", "Kiran"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1111, text: "Who is the POC for COD (Cash on Delivery) refund cases?", options: ["Shubham", "Rahul Ahir", "Deepak", "Manpreet"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1112, text: "Why must the payment mode always be checked before reaching out to a refund POC?", options: ["To calculate the refund amount", "To ensure the case is routed to the correct POC", "To determine the TAT", "To decide whether to send an email"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1113, text: "Who is the point of contact for account deletion related concerns?", options: ["Rahul Ahir", "Shubham", "Sakshi", "Nikhil"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1114, text: "Before escalating an account deletion case, what should the advisor ensure?", options: ["Customer has provided a PAN card", "Required account details and case information are available", "Refund has already been processed", "The order is marked RTO"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1115, text: "What should an advisor always do before contacting any internal team POC?", options: ["Send the case directly without verification", "Identify the case category and verify payment mode/courier partner as applicable", "Escalate to CS Manager first", "Close the case in CAPTCHAR"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const TOOLS_USES_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1201, text: "How many primary tools are used daily as part of the Escalation Desk?", options: ["Four", "Five", "Six", "Seven"], correctIndex: 2, explanation: "See the ED training material for this topic." },
+  { id: 1202, text: "What is CAPTCHAR primarily used for?", options: ["Reviewing tickets, checking customer history, and updating case remarks", "Placing orders on behalf of the customer", "Validating UTR numbers", "Fetching seller details"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 1203, text: "What is the Shipping Panel used for?", options: ["Verifying refund transactions", "Searching a sub-order using the AWB number along with other case checks", "Reviewing order history for exceptions", "Fetching seller details"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1204, text: "Which tool is used only by the in-house team to validate UTR numbers and verify refund-related transactions?", options: ["Cluster Check", "Data Bricks", "CC Panel", "Seller Panel"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1205, text: "What is the purpose of Cluster Check?", options: ["To place orders on behalf of customers", "To review a customer's order history and determine if the case qualifies for a CX-based exception", "To fetch seller details", "To validate UTR numbers"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1206, text: "What is the first step to use Cluster Check?", options: ["Contact the internal POC", "Enter the required sub-order details and click on Run Query", "Escalate to CS Manager", "Check the payment mode"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1207, text: "If Cluster Check shows a \"CX-based exception\" result, what action should be taken?", options: ["The complaint can be accepted", "The complaint should be declined", "Escalate to Finance", "Ask for a PAN Card"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 1208, text: "If Cluster Check shows \"no exception,\" what should the advisor do?", options: ["Accept the complaint anyway", "Politely decline the complaint in accordance with policy", "Escalate to SCM", "Approve refund directly"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1209, text: "What is the CC Panel used for?", options: ["Reviewing seller details", "Placing orders on behalf of the customer", "Validating UTR numbers", "Checking AWB numbers"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1210, text: "What is the Seller Panel used for?", options: ["Placing customer orders", "Fetching and reviewing the seller's details", "Searching sub-orders by AWB", "Validating refund transactions"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1211, text: "Which tool would you use to search a sub-order using an AWB number?", options: ["CAPTCHAR", "Shipping Panel", "Data Bricks", "Cluster Check"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1212, text: "Which tool is restricted to the in-house team only?", options: ["Shipping Panel", "Cluster Check", "Data Bricks", "CC Panel"], correctIndex: 2, explanation: "See the ED training material for this topic." },
+  { id: 1213, text: "Which tool helps determine whether a case qualifies for a CX-based exception?", options: ["Data Bricks", "Cluster Check", "Seller Panel", "CC Panel"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1214, text: "What is the main benefit of using these six tools correctly?", options: ["They help advisors make accurate, policy-driven decisions and provide faster resolutions", "They eliminate the need for SOPs", "They replace the need for internal escalation", "They automatically close all cases"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 1215, text: "Which tool is used to update case remarks?", options: ["Data Bricks", "CAPTCHAR", "CC Panel", "Seller Panel"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const ORDER_REFUSAL_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1301, text: "When a customer wants to cancel a prepaid order that is already in transit, what should the advisor do first?", options: ["Ask the customer to refuse the order at delivery", "Understand the reason for cancellation and attempt to retain the customer", "Immediately cancel the order", "Escalate to Finance"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1302, text: "Should the advisor directly ask the customer to refuse the order at the time of delivery?", options: ["Yes, always", "No, this should not be done", "Only for COD orders", "Only if the customer insists"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1303, text: "If the customer still wants to cancel after retention attempts, what is the next step?", options: ["Close the case without action", "Proceed with the cancellation process through CAPTCHAR", "Escalate to CS Manager", "Ask for a PAN Card"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1304, text: "In CAPTCHAR, which folder should be selected to begin the cancellation process?", options: ["Post-delivery folder", "Pre-delivery folder", "Refund folder", "Escalation folder"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1305, text: "Which subfolder should be selected within the Pre-delivery folder?", options: ["Track my order", "I want to cancel my order", "Update my address", "Change payment mode"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1306, text: "After selecting the subfolder, which option should be selected next?", options: ["Order cancelled successfully", "Order not cancelled, DTSS guided", "Refund processed", "Escalation not required"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1307, text: "For in-house cases, which queue should be selected?", options: ["Escalation Desk, Partner iLEADS", "Escalation Desk, In-house", "Refund Queue", "SCM Queue"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1308, text: "For iLEADS partner cases, which queue should be selected?", options: ["Escalation Desk, In-house", "Escalation Desk, Partner iLEADS", "Refund Queue", "Finance Queue"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1309, text: "What disposition should be selected for in-house cases?", options: ["Attempted ED Partner", "Attempted ED In-house", "Closed", "ED Attempted"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1310, text: "What disposition should be selected for iLEADS partner cases?", options: ["Attempted ED In-house", "Attempted ED Partner", "Closed", "Escalated"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1311, text: "Under Escalation Reason, what should be selected at Level 1?", options: ["Refund related", "Cancellation related", "Delivery related", "Pickup related"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1312, text: "Under Escalation Reason, what should be selected at Level 2?", options: ["Delay", "Others", "Refund pending", "Address issue"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1313, text: "What should be mentioned in the Remarks field for this scenario?", options: ["Customer not reachable", "Doorstep refusal", "Address mismatch", "Product damaged"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1314, text: "What TAT should be shared with the customer after the disposition is completed?", options: ["12–24 hours", "24–48 hours", "3–5 days", "7 days"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1315, text: "Once the order is marked \"Return to Seller,\" what happens next?", options: ["The case is closed with no further action", "The refund will be initiated as per the applicable process", "The customer must contact the courier", "The order is auto-cancelled without refund"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const WARRANTY_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1401, text: "What is the first step when handling a warranty-related issue?", options: ["Call the seller directly", "Check the product warranty on the Product Detail Page (PDP)", "Initiate the RPI process", "Deny the request as per policy"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1402, text: "How do we determine whether the product is within warranty?", options: ["By checking the seller's rating", "By calling the customer care team", "By calculating the warranty period from the customer's delivery date", "By checking the product's manufacturing date"], correctIndex: 2, explanation: "See the ED training material for this topic." },
+  { id: 1403, text: "What should the advisor do if the product is out of the warranty period?", options: ["Initiate the RPI process immediately", "Politely inform the customer the warranty has expired and deny the request as per policy", "Escalate to the seller regardless", "Offer a refund automatically"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1404, text: "What should the advisor do if the product IS within the warranty period?", options: ["Deny the request", "Click on \"Sold By\" on the PDP, copy the Seller Code from the URL, and search for the seller in the Seller Management System", "Directly initiate RPI", "Ask the customer to contact the seller themselves"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1405, text: "Where is the Seller Code found?", options: ["In the customer's order confirmation email", "In the URL after clicking \"Sold By\" on the PDP", "In the Seller Management System search bar", "On the product packaging"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1406, text: "Where do we search for the seller once we have the Seller Code?", options: ["Seller Management System", "Kapture CRM", "Google Search", "The customer's invoice"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 1407, text: "What is the first action once seller details are available?", options: ["Send a denial mail to the customer", "Call the seller using the contact number in the Seller Panel and explain the concern", "Close the ticket", "Initiate RPI immediately"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1408, text: "What should be done if the seller is not reachable by call?", options: ["Close the case with no action", "Deny the customer's request", "Send an email to the seller requesting verification of the warranty claim", "Initiate RPI right away"], correctIndex: 2, explanation: "See the ED training material for this topic." },
+  { id: 1409, text: "How long do we wait for the seller's response?", options: ["48 hours", "12 hours", "72 hours", "24 hours"], correctIndex: 3, explanation: "See the ED training material for this topic." },
+  { id: 1410, text: "What happens if the seller responds within 24 hours?", options: ["The case is closed without informing the customer", "Review the response, take appropriate action, and inform the customer of the outcome", "Initiate RPI regardless", "Escalate to a senior manager"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1411, text: "What happens if no response is received from the seller within 24 hours?", options: ["The case is auto-closed", "The customer is asked to wait indefinitely", "The RPI process is initiated", "The warranty is automatically denied"], correctIndex: 2, explanation: "See the ED training material for this topic." },
+  { id: 1412, text: "What must be done after taking action on the case?", options: ["Delete the ticket", "Document all the actions taken", "Transfer the case to another team", "Wait for customer feedback before documenting"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1413, text: "Besides documentation, what else must be selected before closing the case?", options: ["A random disposition", "The appropriate disposition and ticket stage", "A follow-up date only", "Nothing else is required"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1414, text: "What is the final step before completing the case?", options: ["Escalate to the seller again", "Log the call correctly and click Submit", "Send a satisfaction survey", "Re-verify the warranty period"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1415, text: "Why is it important to follow this exact process for warranty cases?", options: ["It reduces call handling time only", "It ensures warranty-related requests are handled efficiently and in accordance with the SOP", "It is only a suggestion, not mandatory", "It avoids the need for seller contact"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const DSPD_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1501, text: "Once a customer raises a return request, what does the advisor confirm during the return flow?", options: ["Whether the customer wants NEFT or RFV refund", "Whether the customer requires a replacement or a refund", "Whether the customer's address is correct", "Whether the customer has a PAN Card"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1502, text: "After the return flow is completed, who is assigned to the case?", options: ["The Finance team", "The pickup team", "The SCM team", "The seller"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1503, text: "How many hours does the pickup team get to make a pickup attempt?", options: ["24 hours", "48 hours", "72 hours", "5 days"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1504, text: "What does DSPD stand for/mean in this context?", options: ["Delivery scheduled per day", "Out for pickup", "Damaged status pending decision", "Delivery status pending dispatch"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1505, text: "If DSPD is not marked, what does that indicate?", options: ["The product has been delivered", "The pickup has not been done yet", "The refund has been processed", "The order was cancelled"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1506, text: "What is the first thing an advisor should check when a customer complains the product hasn't been picked up?", options: ["The payment mode", "How many days have passed since RPU was initiated", "The seller's rating", "The customer's identity proof"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1507, text: "If RPU is more than five days old and DSPD is still not marked, how should this case be treated?", options: ["As a customer error", "As a process failure", "As a non-actionable case", "As a courier delay only"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1508, text: "What action should be taken when RPU is more than 5 days old and DSPD is not marked?", options: ["Escalate to SCM and wait", "Provide an immediate refund to the customer", "Deny the request", "Reschedule pickup only"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1509, text: "After initiating the refund in this scenario, what should the customer be asked to do?", options: ["Discard the product", "Keep the product safely in its brand packaging and return it whenever pickup is done", "Contact the courier directly", "Provide a PAN Card"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1510, text: "If it has been LESS than five days since RPU was initiated and DSPD is not yet marked, what should be done?", options: ["Provide immediate refund", "Escalate the concern to the SCM team for pickup and share a TAT of 48 hours", "Deny the request", "Cancel the order"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1511, text: "What TAT should be shared with the customer when escalating to SCM for pickup (less than 5 days case)?", options: ["24 hours", "48 hours", "5 days", "7 days"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1512, text: "What is the key timeline threshold in this SOP for determining process failure?", options: ["48 hours from order placement", "5 days from RPU initiation", "24 hours from DSPD marking", "7 days from delivery"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1513, text: "Why is an immediate refund given when RPU is more than 5 days old with DSPD not marked?", options: ["To close the case faster in the system", "Because it is treated as a process failure on the company's end", "Because the customer requested compensation", "Because the product is presumed lost"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1514, text: "What should the advisor inform the customer when initiating the refund in the process failure scenario?", options: ["That the refund will take 15 days", "That the refund is being initiated from our side and to keep the product safe until pickup", "That the order will be cancelled", "That they must contact the seller"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1515, text: "What is the overall goal of the DSPD Not Marked 5 Days SOP?", options: ["To deny all pending pickup cases", "To ensure timely resolution and adherence to the Escalation Desk SOP when pickups are delayed", "To automatically cancel orders", "To transfer all cases to Finance"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const REVERSE_PICKUP_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1601, text: "What does this module cover?", options: ["Cases where the customer requests a replacement", "Cases where the customer contacts repeatedly for pickup and RPU shows multiple failed attempts", "Cases where refund is delayed", "Cases where the order is RTO"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1602, text: "What is the first thing to check when a customer repeatedly complains about failed pickup?", options: ["The payment mode", "The ageing — number of days since RPU was initiated", "The seller's rating", "The customer's identity proof"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1603, text: "In most cases, what action is taken for multiple failed pickup attempts?", options: ["Deny the request", "Reschedule the reverse pickup", "Initiate refund immediately", "Escalate to Finance"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1604, text: "Does the rescheduling step apply to customers from Rajasthan?", options: ["Yes, always", "No, this rescheduling step does not apply to Rajasthan customers", "Only if the order is above ₹1,000", "Only for COD orders"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1605, text: "If the ageing is below 11 days, what action should be taken?", options: ["Initiate refund immediately", "Accept the case and escalate it to the SCM team for pickup rescheduling", "Deny the request", "Escalate to Finance"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1606, text: "What TAT should be shared with the customer when the case is escalated to SCM for rescheduled pickup (ageing below 11 days)?", options: ["24 hours", "48 hours", "5 days", "15 days"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1607, text: "If the ageing is 11 days or more and pickup is still not done, what action should be taken?", options: ["Reschedule again", "Initiate the refund", "Deny the request", "Escalate to Finance"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1608, text: "When the refund is initiated in the 11+ days ageing scenario, what should the customer be asked to do?", options: ["Discard the product", "Return the product", "Keep the product forever", "Contact the courier directly"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1609, text: "What should the advisor inform the customer once the refund is initiated in this scenario?", options: ["That the pickup will happen within 24 hours", "That the refund has been initiated", "That the order is cancelled", "That the case is escalated to Finance"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1610, text: "What is the key ageing threshold used to decide between rescheduling and refund in this module?", options: ["5 days", "11 days", "15 days", "48 hours"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1611, text: "Which team is contacted to reschedule the pickup when ageing is below 11 days?", options: ["Finance team", "SCM team", "Legal team", "Seller"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1612, text: "Why does the rescheduling step not apply to Rajasthan customers?", options: ["Because a different handling process applies to Rajasthan customers", "Because Rajasthan has no pickup service", "Because Rajasthan orders are always COD", "Because Rajasthan customers get automatic refunds"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 1613, text: "What determines whether a case is rescheduled or moved to refund in this SOP?", options: ["The payment mode", "The number of days since RPU initiation (ageing)", "The order value", "The courier partner"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1614, text: "If ageing is below 11 days, should a refund be initiated immediately?", options: ["Yes, always", "No, the case should be escalated to SCM for rescheduling first", "Only if the customer insists", "Only for prepaid orders"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1615, text: "What is the overall purpose of checking ageing before deciding the next action?", options: ["To determine the refund mode", "To ensure the correct action (reschedule vs. refund) is taken based on how long the pickup has been pending", "To validate the customer's identity proof", "To check the seller's details"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const PDWP_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1701, text: "What does PDWP stand for?", options: ["Product Delivered With Proof", "Product Delivered at Wrong Place", "Payment Delayed, Wrong Product", "Pickup Delayed, Wrong Product"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1702, text: "What does the handling process for PDWP cases primarily depend on?", options: ["The courier partner", "The payment mode", "The order value", "The customer's location"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1703, text: "For prepaid orders in a PDWP case, what is the first step?", options: ["Perform a cluster check immediately", "Escalate the case to the courier handling team", "Deny the request", "Initiate refund directly"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1704, text: "What TAT should be communicated to the customer for prepaid PDWP cases?", options: ["24 hours", "48 hours", "5 days", "15 days"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1705, text: "What should the advisor do while waiting for a response from the courier handling team?", options: ["Close the case", "Track the case until a response is received", "Escalate to Finance", "Perform a cluster check immediately"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1706, text: "If a response is received within 48 hours for a prepaid PDWP case, what should be done?", options: ["Ignore it and perform a cluster check anyway", "Proceed as per the courier team's update", "Escalate to SCM", "Deny the customer"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1707, text: "If NO response is received within 48 hours for a prepaid PDWP case, what should the advisor do?", options: ["Wait an additional 48 hours", "Perform the cluster check and take appropriate action as per the cluster result", "Deny the customer", "Escalate to Finance"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1708, text: "For COD and RFV PDWP cases, should the case be escalated over email?", options: ["Yes, always", "No, it should not be escalated over email", "Only after 48 hours", "Only for high-value orders"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1709, text: "For COD and RFV PDWP cases, what should the advisor do instead of emailing?", options: ["Perform the cluster check, wait for the response, and proceed with the appropriate action", "Escalate to the courier handling team", "Deny the request", "Escalate to Finance"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 1710, text: "Which order type requires escalation to the courier handling team in PDWP cases?", options: ["COD", "Prepaid", "RFV", "All order types"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1711, text: "Which order types require a cluster check without email escalation in PDWP cases?", options: ["Prepaid only", "COD and RFV", "All order types", "Only RFV"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1712, text: "What tool is used to determine the appropriate action in both PDWP scenarios eventually?", options: ["Seller Panel", "Cluster Check", "Data Bricks", "CC Panel"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1713, text: "In the prepaid PDWP scenario, when exactly is the cluster check performed?", options: ["Only if no response is received within 48 hours from the courier handling team", "Immediately, without waiting", "Only after refund is processed", "Never, it's only for COD/RFV"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 1714, text: "What is the key difference in process between Prepaid and COD/RFV PDWP cases?", options: ["There is no difference", "Prepaid cases involve escalation to the courier team first, while COD/RFV cases go straight to cluster check", "COD/RFV cases are escalated over email", "Prepaid cases skip the cluster check entirely"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1715, text: "Why is tracking the case important after escalating a prepaid PDWP case to the courier handling team?", options: ["To close the case immediately", "To ensure appropriate action is taken based on whether or not a response is received within 48 hours", "To update the customer's identity proof", "To validate the payment mode"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const APUC_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1801, text: "What does a customer typically report in an APUC case?", options: ["The product was never delivered", "The pickup has already been completed but the system still doesn't reflect the pickup status", "The refund amount is incorrect", "The order was cancelled without consent"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1802, text: "What should be reviewed before deciding the course of action in an APUC case?", options: ["Only the payment mode", "RPU remarks, order value, and location", "Only the seller details", "Only the customer's identity proof"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1803, text: "If RPU remarks show a valid failure reason such as OTP verified cancellation, what should the advisor do?", options: ["Process the refund immediately", "Deny the customer's request", "Escalate to SCM", "Reschedule pickup"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1804, text: "What should the customer be informed if the request is denied due to OTP verified cancellation?", options: ["That the product was never shipped", "That as per pickup history, the OTP was shared and the pickup was cancelled accordingly", "That the courier lost the product", "That a PAN Card is required"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1805, text: "If no OTP-related remarks are available and the order value is below ₹1,000, what action should be taken?", options: ["Escalate to SCM", "Proceed with the refund", "Deny the request", "Reschedule pickup"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1806, text: "If the customer belongs to Rajasthan OR the order value exceeds ₹1,000 (with no OTP remarks), what should be done?", options: ["Refund immediately", "Escalate the case to the SCM team and inform the customer of a 48-hour TAT", "Deny the request", "Ask for PAN Card"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1807, text: "Who should the concern be escalated to in this scenario, per the module?", options: ["Shubham", "Deepak", "Rahul Ahir", "Manpreet"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1808, text: "What TAT should be communicated to the customer when escalating to SCM in this scenario?", options: ["24 hours", "48 hours", "5 days", "15 days"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1809, text: "If SCM responds within 48 hours, what should the advisor do?", options: ["Ignore the response and refund anyway", "Proceed as per SCM's response", "Escalate further to Finance", "Deny the customer"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1810, text: "If no response is received from SCM within 48 hours, what action should be taken?", options: ["Continue waiting indefinitely", "Process the refund as per the SOP", "Deny the customer", "Escalate to CS Manager"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1811, text: "What order value threshold determines whether an APUC case is escalated to SCM (in absence of OTP remarks)?", options: ["₹500", "₹1,000", "₹2,000", "₹5,000"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1812, text: "Which customer location requires escalation to SCM regardless of order value (in absence of OTP remarks)?", options: ["Delhi", "Rajasthan", "Mumbai", "Kolkata"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1813, text: "What is the significance of \"OTP verified cancellation\" in RPU remarks?", options: ["It confirms the product was delivered", "It is a valid reason to deny the customer's pickup completion claim", "It automatically triggers a refund", "It requires escalation to Finance"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1814, text: "What three factors must always be reviewed before deciding action on an APUC case?", options: ["Payment mode, courier partner, seller rating", "RPU remarks, order value, and shipment location", "Customer's identity proof, PAN Card, address", "CAPTCHAR disposition, TAT, escalation reason"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1815, text: "What is the overall approach to handling APUC cases as described in this module?", options: ["Always refund immediately without checks", "Review RPU remarks, order value, and location, then take the appropriate action — deny, refund, or escalate to SCM accordingly", "Always escalate to SCM regardless of details", "Always deny the customer's claim"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const AGEING_DECISION_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1901, text: "What defines an \"11+ Ageing Case\" in this module?", options: ["Order delivered over 11 days ago", "Return pickup has been pending for over 11 days", "Refund pending for 11 days", "Customer complaint open for 11 days"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1902, text: "What should the advisor review first before deciding the next action on an 11+ ageing case?", options: ["The customer's identity proof", "The RPU history and number of pickup attempts", "The payment mode", "The seller details"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1903, text: "If pickup attempts are less than 6, what action should be taken?", options: ["Deny the request", "Initiate the refund as per the applicable process", "Escalate to SCM", "Reschedule for the 7th attempt"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1904, text: "If the courier has already made 6 pickup attempts and the customer contacts again, what should be done?", options: ["Deny the request immediately", "Reschedule the pickup for the 7th attempt", "Escalate to SCM directly", "Initiate refund without pickup"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1905, text: "Is compensation applicable when rescheduling the 7th pickup attempt?", options: ["Yes, always", "No, no compensation is applicable in this scenario", "Only for Rajasthan orders", "Only for orders above ₹1,000"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1906, text: "If the 7th pickup attempt also fails and the customer contacts again, what action should be taken?", options: ["Escalate to SCM immediately", "Deny the request and inform the customer that multiple pickup attempts have already been made", "Reschedule for an 8th attempt", "Process refund immediately"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1907, text: "Under what condition should a case be escalated to the SCM team?", options: ["Whenever the customer requests it", "When the customer appears genuine and pickup history shows repeated rescheduling without proper attempts or valid updates", "Only for COD orders", "Only after 15 days"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1908, text: "For Rajasthan customers or orders valued above what amount does the extended rescheduling rule apply?", options: ["₹500", "₹1,000", "₹2,000", "₹5,000"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1909, text: "For Rajasthan customers or orders above ₹1,000, up to how many days from RPU initiation can pickup be rescheduled?", options: ["11 days", "15 days", "20 days", "30 days"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1910, text: "Once a case exceeds 15 days of ageing (for Rajasthan/high-value orders), what should the advisor do?", options: ["Continue rescheduling indefinitely", "Deny any further pickup requests", "Escalate to SCM automatically", "Initiate refund immediately"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1911, text: "In exceptional cases where the customer appears genuine after 15 days, what can be done?", options: ["Nothing further can be done", "One final pickup attempt may be scheduled", "Refund must be denied permanently", "Escalate to Finance"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1912, text: "Before rescheduling this final exceptional pickup attempt, what must be confirmed with the customer?", options: ["That the product is packed and ready for pickup and someone will be available at the pickup location", "That the customer has a PAN Card", "That the customer agrees to NEFT refund", "That the customer's identity proof matches the pickup address"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 1913, text: "What is the applicable action if pickup attempts are less than 6 for a standard (non-Rajasthan, non-high-value) case?", options: ["Reschedule for 7th attempt", "Initiate the refund as per the applicable process", "Deny the request", "Escalate to SCM"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1914, text: "Which customer/order type gets extended rescheduling up to 15 days instead of the standard 6–7 attempt rule?", options: ["All COD orders", "Rajasthan customers or orders valued above ₹1,000", "All prepaid orders", "Orders with size issues"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 1915, text: "Why is it important to review pickup history before deciding refund, reschedule, denial, or escalation?", options: ["To determine the payment mode", "To ensure every case is handled correctly and consistently based on genuine attempts and customer situation", "To validate PAN Card details", "To check the seller's rating"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const AGEING_SCRIPTS_QUIZ_POOL: QuizQuestion[] = [
+  { id: 2001, text: "This module covers what type of content related to 11+ ageing cases?", options: ["SCM escalation procedures", "Customer communication scripts for cases where pickup is not marked", "Refund calculation methods", "CAPTCHAR disposition codes"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2002, text: "What is the purpose of the first script covered in this module?", options: ["Escalation to SCM", "Polite denial / objection handling", "Offering compensation", "Requesting a PAN Card"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2003, text: "In the polite denial script, how many pickup attempts are referenced as already completed?", options: ["Five", "Seven", "Six", "Eight"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2004, text: "According to the script, what is stated as the maximum number of pickup attempts allowed?", options: ["Six", "Seven", "Eight", "Ten"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2005, text: "In the polite denial script, what does the advisor say after stating the pickup attempts are unsuccessful?", options: ["\"I will escalate this to my manager\"", "\"I'm afraid we won't be able to arrange another pickup\"", "\"Please contact the courier directly\"", "\"I will process the refund immediately\""], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2006, text: "If the customer threatens to escalate on social media or consumer court, what should the advisor's tone be?", options: ["Defensive and firm", "Calm and empathetic", "Dismissive", "Apologetic but non-committal"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2007, text: "In the escalation-threat script, how many pickup attempts does the advisor mention the courier has completed?", options: ["Seven", "Five", "Eight", "Six"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 2008, text: "In the escalation-threat script, what phrase does the advisor use to acknowledge the inconvenience?", options: ["\"This is not our fault\"", "\"I apologize for the inconvenience caused\"", "\"Please escalate if you wish\"", "\"There is nothing more I can do\""], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2009, text: "What is the topic of the third/final script covered in this module?", options: ["Denying the customer permanently", "Exceptional case — final pickup attempt", "Requesting NEFT details", "Cluster check explanation"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2010, text: "In the exceptional final attempt script, which pickup attempt number is being scheduled?", options: ["Seventh", "Eighth", "Ninth", "Sixth"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2011, text: "Before proceeding with the final exceptional pickup attempt, what must the advisor confirm with the customer?", options: ["The customer's PAN Card details", "That the product is packed and ready for pickup and someone is available at the pickup location", "The customer's bank account details", "The customer's preferred refund mode"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2012, text: "What does the advisor tell the customer will happen if this final (8th) attempt is unsuccessful?", options: ["Another attempt will be scheduled", "No further pickup attempts will be arranged", "The refund will be denied", "The case will be escalated to Finance"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2013, text: "What is the overall purpose of using these standardized scripts?", options: ["To end calls faster", "To ensure clear, consistent, and policy-compliant communication while maintaining professionalism", "To avoid documenting the case", "To replace the need for SOP knowledge"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2014, text: "In the polite denial script, what phrase does the advisor use to open the response?", options: ["\"This is our final decision\"", "\"I completely understand your concern\"", "\"Please don't escalate this\"", "\"As per company policy, no\""], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2015, text: "Why is it important to remain calm and empathetic even when a customer threatens escalation?", options: ["To avoid documenting the interaction", "To de-escalate the situation while maintaining a professional customer experience", "To avoid following SOP", "To end the call as quickly as possible"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const RFV_NEFT_QUIZ_POOL: QuizQuestion[] = [
+  { id: 2101, text: "Is RFV to NEFT reversal permitted at the Level 1 support desk?", options: ["Yes, always", "No, it is not permitted at L1; it is only allowed at the Escalation Desk under specific scenarios", "Only for prepaid orders", "Only on customer request"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2102, text: "How many scenarios qualify for RFV to NEFT reversal as covered in this module?", options: ["Two", "Three", "Four", "Five"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2103, text: "What is Scenario 1 for RFV to NEFT reversal?", options: ["Social Tag", "COD Block", "Customer unable to use RFV", "Address mismatch"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2104, text: "In the COD Block scenario, why can the refund not be withheld?", options: ["The customer threatened legal action", "An eligible refund amount is already available in the customer's RFV wallet and we cannot withhold the customer's money", "The order was cancelled", "The customer provided a PAN Card"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2105, text: "What is Scenario 2 for RFV to NEFT reversal?", options: ["COD Block", "Social Tag", "Customer unable to use RFV", "Delivery delay"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2106, text: "In the Social Tag scenario, what does the customer typically state?", options: ["The refund is only available in the RFV wallet and they need it credited to their bank account instead", "The product was never delivered", "The order was cancelled without consent", "The refund amount is incorrect"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 2107, text: "What is Scenario 3 for RFV to NEFT reversal?", options: ["COD Block", "Social Tag", "Customer unable to use RFV amount", "Refund already processed"], correctIndex: 2, explanation: "See the ED training material for this topic." },
+  { id: 2108, text: "In Scenario 3, why does the customer contact support?", options: ["They want a replacement instead", "They are unable to use their available RFV amount, e.g., their wallet or account is no longer accessible", "They want to change their address", "They want to cancel the order"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2109, text: "Across all three scenarios, what is a common requirement before processing the refund?", options: ["Refund must be processed immediately without checks", "The case must be eligible as per the SOP", "Customer must submit a PAN Card", "Customer must raise a complaint on social media"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2110, text: "What is the first step in the process common to all three scenarios?", options: ["Process refund via NEFT directly", "Send an email to the SPOC to cancel the available RFV amount", "Escalate to CS Manager", "Close the case in CAPTCHAR"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2111, text: "After the RFV amount is cancelled via SPOC, what happens next?", options: ["The case is closed with no further action", "The refund is processed through NEFT as per the SOP", "The customer is asked to reapply", "The order is marked RTO"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2112, text: "Who is authorized to carry out validation for RFV to NEFT reversal cases?", options: ["Only the In-house Escalation Team", "Partner Escalation Desk Advisors", "Level 1 support desk", "Any CX advisor"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 2113, text: "Are Partner Escalation Desk Advisors authorized to process an RFV to NEFT reversal?", options: ["Yes, always", "No, they are not authorized", "Only with CS Manager approval", "Only for COD Block cases"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2114, text: "What must be validated before initiating an RFV to NEFT reversal?", options: ["The customer's identity proof only", "That the case is eligible as per the SOP", "The customer's social media handle", "The seller's details"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2115, text: "What is the overall purpose of the RFV to NEFT reversal process?", options: ["To deny refunds in special cases", "To ensure eligible customers can receive their refund via NEFT when RFV wallet credit is not usable or appropriate", "To replace NEFT refunds with RFV wallet credit", "To automatically close all refund cases"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const OBJECTION_HANDLING_QUIZ_POOL: QuizQuestion[] = [
+  { id: 2201, text: "Why are customers reaching the Escalation Desk often frustrated?", options: ["They dislike the brand", "They have already spoken with multiple advisors or are dissatisfied with the resolution provided", "They want a discount", "They are testing the support process"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2202, text: "What is one key benefit of effective objection handling?", options: ["It shortens call duration only", "It builds customer trust and loyalty and turns negative experiences into positive outcomes", "It avoids the need for SOPs", "It eliminates the need for escalation"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2203, text: "How many steps are in the objection handling technique described?", options: ["Three", "Four", "Five", "Six"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2204, text: "What is Step 1 of the objection handling technique?", options: ["Acknowledgement", "Active Listening", "Clarification", "Resolution"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2205, text: "During Active Listening, what should the advisor do?", options: ["Interrupt to speed up the call", "Allow the customer to explain their concern without interrupting and demonstrate empathy", "Immediately offer a resolution", "Transfer the call to L1"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2206, text: "Why is Active Listening important according to the training?", options: ["It reduces call handling time", "Many customers simply want to feel heard before accepting a resolution", "It avoids the need for documentation", "It replaces the need for SOP compliance"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2207, text: "What is Step 2 of the objection handling technique?", options: ["Clarification", "Acknowledgement", "Resolution", "Escalation"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2208, text: "Which of the following is an example of Acknowledgement?", options: ["\"Please hold while I check\"", "\"I understand your concern\" or \"I can understand why this would be frustrating\"", "\"That's not possible\"", "\"Please contact the courier\""], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2209, text: "What is the purpose of Acknowledgement in objection handling?", options: ["To end the call quickly", "To reassure the customer that the advisor is listening and taking ownership of the conversation", "To avoid providing a resolution", "To transfer the case to ED"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2210, text: "What is Step 3 of the objection handling technique?", options: ["Resolution", "Active Listening", "Clarification", "Acknowledgement"], correctIndex: 2, explanation: "See the ED training material for this topic." },
+  { id: 2211, text: "What should the advisor do during the Clarification step?", options: ["Ask relevant probing questions, summarize the concern, and confirm understanding", "Immediately close the case", "Skip to providing the resolution", "Ask the customer to call back later"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 2212, text: "Why is the Clarification step important?", options: ["It reduces AHT (average handling time)", "It helps avoid misunderstandings and ensures the correct resolution is provided", "It is only needed for refund cases", "It replaces the need for SOP"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2213, text: "What is Step 4 of the objection handling technique?", options: ["Clarification", "Acknowledgement", "Resolution", "Active Listening"], correctIndex: 2, explanation: "See the ED training material for this topic." },
+  { id: 2214, text: "If an immediate resolution isn't possible during the Resolution step, what should the advisor do?", options: ["Avoid discussing next steps", "Clearly explain the next steps, applicable TAT, and what the customer can expect", "Make commitments not supported by the process", "End the call without explanation"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2215, text: "According to the training, what is effective objection handling ultimately about?", options: ["Winning the argument with the customer", "Understanding the customer's concern, communicating clearly, and providing the right resolution while staying compliant with SOP", "Closing the case as fast as possible", "Avoiding all customer objections"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const SAYING_NO_QUIZ_POOL: QuizQuestion[] = [
+  { id: 2301, text: "When denying a customer's request, what type of language should always be used?", options: ["Formal legal language", "Positive and polite language", "Technical jargon", "Blunt and direct language"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2302, text: "Even when a request cannot be fulfilled, what should the advisor ensure?", options: ["The call ends quickly", "The customer's concern is acknowledged and they feel respected", "The customer is transferred to another team", "The customer signs a disclaimer"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2303, text: "Instead of simply saying \"no,\" what should the advisor do?", options: ["Stay silent", "Explain the reason behind the decision by referring to the applicable policy or SOP", "Transfer the call immediately", "Offer a compensation without reason"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2304, text: "Why is it important to explain the reason behind a denial?", options: ["It reduces call duration", "When customers understand why a request cannot be fulfilled, they're more likely to accept the resolution", "It is required for CAPTCHAR documentation only", "It avoids the need for SOP compliance"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2305, text: "Whenever a customer's original request cannot be accommodated, what should the advisor do?", options: ["End the call", "Offer alternatives or guide them toward the next available option/next steps", "Escalate to CS Manager automatically", "Repeat the denial firmly"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2306, text: "What does offering alternatives help maintain?", options: ["Faster AHT", "Customer confidence and demonstrates ownership", "Lower escalation volume", "Reduced TAT"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2307, text: "Since customers reaching the ED have already spoken to Level 1, what should the advisor avoid doing at call opening?", options: ["Introducing themselves", "Asking the customer to repeat everything from the beginning", "Confirming the concern", "Being polite"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2308, text: "Instead of asking the customer to repeat their issue, what should the advisor do?", options: ["Ask for the order ID again", "Begin by acknowledging the information already available from the previous interaction", "Transfer back to L1", "Ask the customer to hold"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2309, text: "In the example call opening, what does the advisor say after introducing themselves?", options: ["Please explain your issue from the start", "\"As I understand from my colleague, you're facing a [X] issue. Is there anything I may have missed?\"", "Please hold while I check your order", "Your request has been denied"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2310, text: "What does this type of call opening demonstrate to the customer?", options: ["That the advisor is new to the team", "That the advisor has reviewed the case before calling, creating a collaborative and professional tone", "That the case will be escalated further", "That the call will be transferred"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2311, text: "What tone should the call opening create from the very beginning?", options: ["Defensive", "Collaborative and professional", "Formal and distant", "Apologetic"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2312, text: "According to this module, effective communication at the ED is about providing the right resolution AND:", options: ["Closing the call as fast as possible", "Delivering it with clarity, empathy, and professionalism", "Avoiding all customer objections", "Following a script word-for-word"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2313, text: "What is the risk of simply telling a customer \"no\" without explanation?", options: ["The case will auto-close", "The customer is less likely to accept or understand the resolution", "The case will be escalated to SCM", "Nothing, it's an acceptable practice"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2314, text: "Why should the advisor acknowledge the customer's concern even during a denial?", options: ["To delay the call", "To ensure the customer feels respected throughout the conversation", "To avoid documenting the case", "To transfer ownership to L1"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2315, text: "What is the overall goal of following proper denial communication and call-opening techniques?", options: ["To reduce the number of escalations received", "To deliver resolutions with clarity, empathy, and professionalism while maintaining customer trust", "To avoid using CAPTCHAR", "To skip SOP references"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const POWER_STATEMENTS_QUIZ_POOL: QuizQuestion[] = [
+  { id: 2401, text: "What are power statements?", options: ["Technical scripts read word-for-word", "Confident, positive, and reassuring phrases that help take ownership of the conversation", "Formal legal disclaimers", "Apology templates"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2402, text: "What do power statements show the customer?", options: ["That the advisor is following a strict script", "That the advisor is listening, understands their concern, and is committed to helping", "That the call will be transferred", "That the resolution will take longer than usual"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2403, text: "When are power statements especially useful?", options: ["During routine, non-escalated calls only", "During escalated conversations where the customer may be frustrated, upset, or asking for a senior advisor", "Only during refund calls", "Only during account deletion calls"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2404, text: "Which power statement acknowledges the customer's expectation and helps build rapport?", options: ["\"Please hold\"", "\"I completely understand why you'd want that\"", "\"That's not possible\"", "\"Please contact the courier\""], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2405, text: "Which power statement is a simple but confident way to reassure the customer you're there to help?", options: ["\"I'll transfer you now\"", "\"We are happy to help\"", "\"Please wait\"", "\"This is not in our policy\""], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2406, text: "Which power statement should be used when the resolution may take some time?", options: ["\"We are happy to help\"", "\"As much as I'd love to help, I assure you I'll get this done as quickly as possible\"", "\"I completely understand why you'd want that\"", "\"Thanks for bringing this to our attention\""], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2407, text: "What does the statement \"As much as I'd love to help, I assure you I'll get this done as quickly as possible\" show?", options: ["Refusal to help", "Willingness to help while setting the right expectations", "That the request is denied", "That the case will be closed"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2408, text: "Which power statement demonstrates ownership and gives the customer confidence their concern is being handled seriously?", options: ["\"We are happy to help\"", "\"Thanks for bringing this to our attention. I'll take this forward and ensure it's resolved\"", "\"I completely understand why you'd want that\"", "\"Please hold the line\""], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2409, text: "In the practical example about a delayed pickup, what should the advisor avoid saying?", options: ["\"Please wait\"", "\"I understand there's a delay in the pickup\"", "\"I'm here to support you\"", "\"I'll provide the best possible resolution\""], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 2410, text: "What is the recommended power statement for a customer upset about a delayed pickup?", options: ["\"Please wait, it will happen eventually\"", "\"I understand there's a delay in the pickup. I'm here to support you and provide the best possible resolution\"", "\"There's nothing I can do about the delay\"", "\"Contact the courier directly\""], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2411, text: "Why does the power statement response sound better than simply saying \"please wait\"?", options: ["It is shorter", "It sounds more confident, empathetic, and reassuring", "It avoids giving any information", "It ends the call faster"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2412, text: "What is one overall benefit of using power statements consistently?", options: ["Reduces the need for SOP compliance", "Builds customer trust and reduces objections", "Eliminates the need for escalation", "Shortens TAT automatically"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2413, text: "Power statements are most effective when combined with which broader skill discussed earlier?", options: ["Cluster Check usage", "Empathy and effective communication", "CAPTCHAR navigation", "POC identification"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2414, text: "What type of customer experience do power statements help create, especially during escalated calls?", options: ["A scripted and robotic experience", "A more professional and trustworthy customer experience", "A faster but impersonal experience", "A defensive experience"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2415, text: "What is the key difference a power statement makes compared to a generic response like \"please wait\"?", options: ["It provides a discount", "It demonstrates confidence, empathy, and reassurance rather than a passive reply", "It transfers the call", "It skips the SOP process"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const REVIEWING_ESCALATED_CASE_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1501, text: "According to the training, in how many ways can an escalation desk advisor receive a case?", options: ["One way", "Two ways", "Three ways", "Four ways"], correctIndex: 1, explanation: "The advisor may receive a case in two ways — a live transfer call from Level 1, or a case already assigned to the BIN." },
+  { id: 1502, text: "What is the first way an escalation desk advisor may receive a case?", options: ["An email from the customer", "A live transfer call from the Level 1 team", "A case flagged by QA", "A callback request from social media"], correctIndex: 1, explanation: "The first scenario is a live transfer call from the Level 1 team." },
+  { id: 1503, text: "What is the second way an escalation case reaches the advisor?", options: ["A case already assigned to their BIN for review and resolution", "A walk-in complaint", "A supervisor manually forwards it", "A random audit pick"], correctIndex: 0, explanation: "The second scenario is a case that is already assigned to the advisor's BIN for review and resolution." },
+  { id: 1504, text: "Before learning how a case is reviewed, what does the training say the learner should already understand?", options: ["How to close a ticket", "What the escalation desk is and where escalation cases come from", "How refunds are processed", "The BIN assignment algorithm"], correctIndex: 1, explanation: "Learners should already understand what the escalation desk is and where escalation cases come from." },
+];
+
+const NON_CONNECT_HANDLING_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1601, text: "Who handles live transfer calls escalated by a Level 1 Advisor?", options: ["L1 Advisors", "L2 I-Leads Advisors", "In-house Escalation Team", "Grievance Team"], correctIndex: 1, explanation: "L2 I-Leads Advisors handle live transfer calls escalated by a Level 1 Advisor." },
+  { id: 1602, text: "What must the Escalation Desk Advisor confirm with the L1 Advisor before the call is handed over?", options: ["Payment method, delivery date, and order value", "Customer's address, email, and phone number", "Customer's name, preferred language, and suborder", "Case ID, SOP reference, and disposition code"], correctIndex: 2, explanation: "The advisor must confirm the customer's name, preferred language, and suborder before handover." },
+  { id: 1603, text: "Which sources feed cases into the in-house Escalation Desk queue?", options: ["Only live call transfers", "Social media, ORM, NCH, grievance, and care mailbox", "Walk-in store complaints", "Random QA audits"], correctIndex: 1, explanation: "Cases come from Social Media, ORM, NCH, Grievance, and the Care Mailbox." },
+  { id: 1604, text: "What is Step 1 in handling an already-assigned escalation case?", options: ["Review the reason for escalation", "Communicate the resolution", "Take action as per the SOP", "Close the case in CAPTCHER"], correctIndex: 0, explanation: "Step 1 is reviewing the reason for escalation." },
+  { id: 1605, text: "Why is reviewing the case history and email communication (Step 2) important?", options: ["It speeds up the disposition process", "It's required only for exception cases", "It gives complete context, prevents duplicate questioning, and helps make the right decision", "It's optional if the customer is on a call"], correctIndex: 2, explanation: "It gives complete context, prevents duplicate questioning, and helps make the right decision." },
+  { id: 1606, text: "What should be done if a case falls under an exception during Step 3?", options: ["Escalate it further to L1", "Obtain necessary approval and document the reason in case remarks", "Close the case immediately without action", "Ignore the SOP and use judgment"], correctIndex: 1, explanation: "Necessary approval must be obtained and the reason documented clearly in case remarks." },
+  { id: 1607, text: "Where is the resolution shared when email communication is required, to ensure official confirmation and documentation?", options: ["Personal email", "CAPTCHER", "WhatsApp", "SMS gateway"], correctIndex: 1, explanation: "The resolution is shared through CAPTCHER to ensure official confirmation and documentation." },
+  { id: 1608, text: "What disposition should be selected in CAPTCHER for resolved cases?", options: ["Closed", "Pending", "Escalated", "On Hold"], correctIndex: 0, explanation: "Resolved cases should be marked with the Closed disposition." },
+];
+
+const SECOND_NON_CONNECT_REFUND_QUIZ_POOL: QuizQuestion[] = [
+  { id: 1701, text: "How should the advisor make the first contact attempt with the customer?", options: ["Email only", "Kapture", "SMS", "WhatsApp"], correctIndex: 1, explanation: "The first contact attempt is made via Kapture." },
+  { id: 1702, text: "If the customer is not reachable on the first attempt, when should the next call be scheduled?", options: ["Immediately retry", "The next business day", "Later the same day", "After 48 hours"], correctIndex: 2, explanation: "The next call attempt should be scheduled for later the same day." },
+  { id: 1703, text: "If the resolution is not available and the customer remains unavailable, which disposition should be selected?", options: ["Closed", "ED attempted", "Awaiting refund", "ACR"], correctIndex: 1, explanation: "The disposition should be set to ED Attempted." },
+  { id: 1704, text: "When documents/clarification are requested from the customer, which disposition is used?", options: ["Closed, in both cases", "ED attempted, always", "ACR ED in-house or ACR ED partner, based on the handling team", "Awaiting refund, always"], correctIndex: 2, explanation: "Either ACR ED In-house or ACR ED Partner is used, depending on which team is handling the case." },
+  { id: 1705, text: "How is the second call attempt made if the customer wasn't reached the first time?", options: ["Kapture auto-dialer", "ED manual calling", "Level 1 callback queue", "SMS follow-up"], correctIndex: 1, explanation: "The second attempt is made via ED manual calling." },
+  { id: 1706, text: "If the customer is still unreachable on the second attempt and the resolution IS available, what disposition is updated after sending it via Kapture?", options: ["CLOSED", "ED attempted", "ACR ED partner", "Awaiting refund"], correctIndex: 0, explanation: "Once the resolution is sent via Kapture, the disposition is updated to CLOSED." },
+  { id: 1707, text: "If additional documents are required and the case belongs to ILEADS escalations, which disposition is used?", options: ["CLOSED", "ED attempted", "ACR ED in-house", "ACR ED partner"], correctIndex: 3, explanation: "ILEADS escalation cases requiring documents use the ACR ED Partner disposition." },
+  { id: 1708, text: "Once a refund case is marked as approved for refund stage, what should the advisor do first?", options: ["Close the case immediately", "Verify that all required actions have been completed", "Send the refund amount manually", "Contact the customer for confirmation"], correctIndex: 1, explanation: "The advisor should first verify that all required actions have been completed." },
+  { id: 1709, text: "For in-house refund cases, which Kapture disposition should be selected?", options: ["CLOSED", "ED partner, awaiting refund", "ED in-house, awaiting refund", "ACR ED in-house"], correctIndex: 2, explanation: "In-house refund cases use the 'ED in-house, awaiting refund' disposition." },
+  { id: 1710, text: "Why is selecting the correct disposition important for refund cases?", options: ["It speeds up the customer's refund by one day", "It's only needed for ILEADS cases", "It automatically closes the case", "It ensures accurate tracking, seamless refund processing, and proper reporting"], correctIndex: 3, explanation: "The correct disposition ensures accurate tracking, seamless refund processing, and proper reporting." },
+];
+
+
+const COURIER_CHARGE_QUIZ_POOL: QuizQuestion[] = [
+  { id: 2001, text: "What does a \"Courier Boy Extra Charge\" case refer to?", options: ["A discount offered by the delivery agent", "An unauthorized or informal fee collected by the delivery agent at the doorstep, not listed on the official invoice", "A charge added by the customer during checkout", "A fee charged by the seller for packaging"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2002, text: "Is the extra amount collected by the delivery agent sanctioned by the company?", options: ["Yes, it's a standard COD handling fee", "No, it's an unauthorized amount not sanctioned by the company", "Yes, but only for heavy items", "It depends on the customer's location"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2003, text: "What are the two ways a Courier Boy Extra Charge case can reach the Escalation Desk (ED)?", options: ["Only through direct customer emails", "Transferred from another team (e.g., L1 advisor) or received directly in the ED advisor's queue/bin", "Only through social media complaints", "Only through the Seller Management System"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2004, text: "By the time the case reaches the ED advisor, what has already been done?", options: ["The refund has already been processed", "The folder (issue category) is already selected", "The customer has already been called", "The case has already been closed"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2005, text: "What is the folder path for this case as covered in earlier trainings?", options: ["Pre-Delivery → Others → Courier Boy Extra Charge", "Post Delivery → Others → Proof Available / Proof Not Available", "Refund/Replacement Follow-up → Others", "Post Delivery → Return/Replace my Product"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2006, text: "What is the single most important factor that decides how the case proceeds?", options: ["The customer's order value", "Whether the customer has proof of the extra payment or not", "The customer's location", "The delivery agent's name"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2007, text: "What counts as valid proof from the customer?", options: ["Only a notarized affidavit", "A payment screenshot, physical receipt, photo of cash handed over, or any payment confirmation", "Only a bank statement", "Only a written complaint letter"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2008, text: "If the customer has proof, what does the advisor do?", options: ["Deny the case immediately", "Ask the customer to share the proof, then escalate using it as supporting evidence", "Ignore the proof and proceed as usual", "Forward the proof to the courier company directly"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2009, text: "If the customer does NOT have proof, does the case still proceed?", options: ["No, the case is closed immediately", "Yes — it's noted that no proof is available, and the case still proceeds based on the customer's word and case details", "No, the customer must file a police report first", "Yes, but only after 30 days"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2010, text: "Who does the ED advisor escalate the case to, and through which system?", options: ["To the seller, through the Seller Management System", "To Shubham, through Kapture", "To the customer, through SMS", "To the courier company, through a phone call only"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2011, text: "What details must the escalation mail include?", options: ["Only the customer's name", "Order details, the exact extra amount charged, and whether proof was available (with proof attached if available)", "Only the delivery agent's name", "Only the refund amount"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2012, text: "If the claim is denied, what does the advisor share with the customer, and how?", options: ["A cold rejection email only", "A \"soft denial\" — calling the customer directly to explain politely; if unreachable, a mail is sent instead", "No communication is sent", "A generic auto-reply"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2013, text: "If the customer is not reachable by call after a denial, what happens?", options: ["The case is left open indefinitely", "A mail is sent to the customer explaining the same denial in writing", "The case is escalated further to a senior manager", "The case is marked as resolved without informing the customer"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2014, text: "If the claim is approved for a refund, what does the advisor do next?", options: ["Directly transfer money manually", "Fill the EOD and submit it", "Ask the customer to raise a fresh complaint", "Close the case without any further action"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2015, text: "What disposition is selected after the EOD is filled and submitted?", options: ["Case Closed", "Awaiting Refund Confirmation", "Refund Denied", "Pending With Customer"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const ESCALATION_REASONS_QUIZ_POOL: QuizQuestion[] = [
+  { id: 2101, text: "Why is selecting the correct escalation reason important?", options: ["It's just a formality with no real impact", "It tells us exactly what kind of issue we're dealing with, so it gets routed and resolved correctly and quickly", "It only affects how fast the advisor gets paid", "It determines the customer's refund amount"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2102, text: "When should \"Incomplete Query / Details Not Found\" be selected?", options: ["When the customer wants a refund", "When the customer's query is unclear, or there's no relevant information or product details available to work with", "When the product is out of warranty", "When the order is cancelled"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2103, text: "What should be done before selecting \"Return (Product Related)\" as the escalation reason?", options: ["Nothing, select it immediately", "First handle the case as per the SOP — follow the standard return process for that scenario", "Ask the customer to cancel the order instead", "Transfer the case to another team"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2104, text: "When should \"Refund Delay (Dispute)\" be selected?", options: ["When the customer wants to return a product", "When the customer is facing any issue related to a delayed or disputed refund", "When the pickup hasn't happened", "When the product is delivered to the wrong address"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2105, text: "When should \"Delay in Pickup\" be selected?", options: ["When a refund is delayed", "When the customer is facing any issue related to a delayed pickup, such as a return or replacement pickup that hasn't happened on time", "When the order is still pre-delivery", "When proof of extra charge is unavailable"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2106, text: "When should \"Pre Delivery\" be selected as the escalation reason?", options: ["When the product has already been delivered and returned", "When the customer is facing any issue related to their order before delivery, and the case is still within SLA", "When the customer wants a refund via NEFT", "When the case involves cyber crime"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2107, text: "When should \"Courier Boy Extra Charge\" be selected?", options: ["When the customer disputes the product price", "When the delivery agent charged the customer an extra amount beyond what was actually due", "When the pickup is delayed", "When the refund voucher amount is incorrect"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2108, text: "When should \"Cyber Crime / Junk Cases\" be selected?", options: ["When the customer asks for a refund", "When the escalation team receives junk mail or spam in their mailbox that isn't a genuine customer concern", "When the product is out of warranty", "When the customer threatens legal action"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2109, text: "Under which situations should \"RPI Denied\" be selected?", options: ["Only when the customer wants a replacement", "When sharing a denial with the customer for reasons like PDWP, an empty parcel, or WPD (wrong product delivered)", "Only when the pickup fails", "When the refund is processed successfully"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2110, text: "When should \"Others\" be selected as the escalation reason?", options: ["When the case fits perfectly into one of the other categories", "When it's a product-related or seller-related query that doesn't fit into any of the other categories covered", "When the customer wants to cancel the order", "When proof of payment is available"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2111, text: "What does PDWP stand for, and when is it selected?", options: ["Product Damaged Without Packaging; selected when the product arrives damaged", "Product Delivered to Wrong Place; selected when the customer never actually received the product and a refund is being processed", "Payment Delayed Without Prior notice; selected for refund delays", "Product Denied With Proof; selected when proof is rejected"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2112, text: "When should \"Cancellation Related\" be selected?", options: ["When the customer wants a replacement", "When the order is cancelled by the customer, or when the product is RTO (Return to Origin)", "When the refund is delayed", "When proof is not available"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2113, text: "When should \"RFV to NEFT\" be selected?", options: ["When the customer wants the refund voucher instead of NEFT", "When the customer doesn't want their refund as a refund voucher and instead requests it via NEFT directly to their bank account", "When the product is within warranty", "When the pickup has failed multiple times"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2114, text: "When should \"Pending with Customer\" be selected?", options: ["When the case is fully resolved", "When we've asked the customer to share a document or relevant information via mail and are awaiting their response", "When the customer has already provided all details", "When the product has been picked up successfully"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2115, text: "When should \"APUC\" be selected?", options: ["When the pickup has not been attempted at all", "When the product pickup has actually been completed, but the system hasn't been updated to reflect that pickup status", "When the customer refuses the pickup", "When the refund voucher is issued instead of NEFT"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const ACCOUNT_DELETION_QUIZ_POOL: QuizQuestion[] = [
+  { id: 2201, text: "What is the first step an ED advisor takes when handling an account deletion case?", options: ["Immediately escalate to Shubham without gathering details", "Coordinate with the customer to understand the exact issue they are facing with their account deletion request", "Delete the account directly", "Inform the customer the request is denied"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2202, text: "After gathering the necessary details from the customer, what does the advisor inform them?", options: ["That the account has already been deleted", "That their concern is being escalated, and they will receive an update within 24 hours", "That they need to raise a fresh complaint", "That the case cannot be processed"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2203, text: "Who does the ED advisor send an email to for account deletion cases?", options: ["The customer's registered email", "Shubham", "The Seller Management System", "The RMT team"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2204, text: "What must the email to Shubham clearly mention?", options: ["Only the customer's name", "The reason and the specific issue the customer is facing", "Only the order ID", "The customer's bank details"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2205, text: "Who handles the account deletion case going forward after the email is sent?", options: ["The L1 advisor", "Shubham", "The customer themselves", "The RMT team"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2206, text: "What is the ED advisor's responsibility after escalating the case to Shubham?", options: ["No further action is needed", "Keep the ticket updated until it's resolved", "Immediately close the ticket", "Transfer the case to another queue"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2207, text: "What disposition is selected if the case is handled by the in-house team?", options: ["Awaiting Refund Confirmation", "Attempted ED In-house", "Case Closed", "Pending with Customer"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2208, text: "What disposition is selected if the case is handled by the partner escalation team?", options: ["Attempted ED Partner", "Attempted ED In-house", "RPI Denied", "Cancellation Related"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 2209, text: "What escalation reason is marked for account deletion cases?", options: ["Incomplete Query / Details Not Found", "Others", "Cyber Crime / Junk Cases", "Pending with Customer"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2210, text: "What is the overall approach emphasized for handling account deletion escalations?", options: ["Slow and cautious, avoiding customer contact", "Clear, quick, and customer first", "Escalate only after multiple follow-ups", "Deny by default unless proof is provided"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+const EOD_QUIZ_POOL: QuizQuestion[] = [
+  { id: 2301, text: "What does EOD stand for, and when is it used?", options: ["End of Day; used whenever a customer's refund cannot be processed through the online mode", "Estimated Order Date; used for delivery tracking", "End of Dispute; used for closing complaints", "Exception Order Data; used for flagging errors"], correctIndex: 0, explanation: "See the ED training material for this topic." },
+  { id: 2302, text: "Where is every EOD filled?", options: ["In a physical register", "Inside CAPTCHA, under the dedicated EOD panel section", "In an Excel sheet shared via email", "On the Seller Management System"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2303, text: "Through which three modes does a refund go back to the customer?", options: ["Cash, Cheque, or Demand Draft", "Snapdeal Credits, UPI, or Bank Transfer (NEFT)", "Only through NEFT", "Only through Snapdeal Credits"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2304, text: "What three details are always needed for a bank account refund?", options: ["Customer's name, phone number, and address", "IFSC code, account number, and account holder's name", "PAN card, Aadhaar number, and email", "Order ID, ticket ID, and disposition"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2305, text: "How does the advisor verify the account number and IFSC code before filling the EOD?", options: ["By reading them back and asking the customer to confirm fully", "By calling the customer to confirm the last four digits of the account number and the IFSC code", "By verifying through the seller panel", "By sending an OTP to the customer"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2306, text: "When is \"NEFT Full Refund\" selected as the EOD use case?", options: ["When part of the amount was a voucher and part was COD", "When the customer's bank refund could not be processed online, so the full refund is completed manually through NEFT", "When a courier boy charged extra", "When the refund goes to Snapdeal wallet"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2307, text: "What does \"Partial Refund – NEFT\" cover?", options: ["A fully prepaid order refund", "A case where the voucher portion is already refunded, but the COD portion hasn't gone through yet — only the remaining COD amount is processed", "A case where the entire refund voucher failed", "A refund credited to Snapdeal wallet"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2308, text: "When is \"Courier Charges – NEFT\" used?", options: ["When the customer wants a replacement", "When a courier boy has collected extra charges from the customer at the time of delivery", "When the seller denies a warranty claim", "When the refund voucher balance is incorrect"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2309, text: "What is \"Partial Refund to Voucher Balance,\" and how often is it used?", options: ["Used frequently for all COD orders", "Rarely used; applies only when part of the refund voucher amount itself could not be processed", "Used only for prepaid full refunds", "Used only when proof is unavailable"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2310, text: "What must always be verified about the IFSC code before filling the EOD?", options: ["It should match the customer's PAN card", "It should always be cross-checked on Google before proceeding", "It should be confirmed via SMS only", "It doesn't need verification if the account number is correct"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2311, text: "Who approves an offline refund before the EOD can be filled?", options: ["The customer themselves", "The RMT team or the in-house team", "The Seller Management System", "The courier partner"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2312, text: "Through which two ways does approval reach the advisor?", options: ["Only through a phone call", "On mail as a reply, or on Kapture in the notes/remarks section marked as approved", "Only through SMS", "Only through the Seller Panel"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2313, text: "What must the customer confirmation mail (e.g., \"NEFT Refund Initiated\") always include?", options: ["Only the refund amount", "Customer's name, refund amount, refund initiation date, and turnaround time (TAT)", "Only the ticket ID", "Only the disposition status"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2314, text: "What disposition is set after the EOD is submitted, and what happens once the refund reflects?", options: ["\"Case Closed\" immediately; no further tracking needed", "\"Awaiting Refund Confirmation\"; once the refund reflects, a UTR is generated and the case is closed", "\"Pending with Customer\"; the case stays open indefinitely", "\"RPI Denied\"; the case is escalated further"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+  { id: 2315, text: "If a customer calls back saying they haven't received their refund, what determines the next step?", options: ["The customer's order value", "Whether the return ticket is still open or closed", "The refund mode selected", "The escalation reason marked earlier"], correctIndex: 1, explanation: "See the ED training material for this topic." },
+];
+
+// Fisher-Yates shuffle
+function shuffleArray<T>(arr: T[]): T[] {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
 }
+
+// Picks `count` random questions from a larger pool, and ALSO shuffles each picked question's
+// own options (remapping correctIndex to match) -- so no two attempts, by anyone, ever look
+// the same. Falls back to the full pool if it's smaller than `count`.
+function pickRandomQuizSet(pool: QuizQuestion[], count: number): QuizQuestion[] {
+  const picked = shuffleArray(pool).slice(0, Math.min(count, pool.length));
+  return picked.map((q) => {
+    const indexed = q.options.map((text, i) => ({ text, isCorrect: i === q.correctIndex }));
+    const shuffledOptions = shuffleArray(indexed);
+    return {
+      ...q,
+      options: shuffledOptions.map((o) => o.text),
+      correctIndex: shuffledOptions.findIndex((o) => o.isCorrect),
+    };
+  });
+}
+
+
 
 function downloadQuizFile(questions: QuizQuestion[], videoTitle: string) {
   const html = `<!DOCTYPE html>
@@ -589,14 +981,54 @@ function EDFundamentalsQuiz({
 function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClose: () => void; onComplete?: () => void }) {
   const [quizStarted, setQuizStarted] = useState(false);
   const [videoCompleted, setVideoCompleted] = useState(false);
-  const [quizQuestions] = useState(() => shuffleQuestions(video.quiz ?? []));
+  const [quizQuestions] = useState(() => shuffleArray(video.quiz ?? []));
   const [quizQuestionIndex, setQuizQuestionIndex] = useState(0);
   const [replayCount, setReplayCount] = useState(0);
   const [questionAttempts, setQuestionAttempts] = useState<Record<number, number>>({});
   const [completedQuestionIds, setCompletedQuestionIds] = useState<number[]>([]);
+  // For the "replay-on-wrong" quiz mode: 8 questions are randomly drawn (with options shuffled)
+  // from the full pool fresh every time the quiz starts -- including every retry after a wrong
+  // answer -- so no two attempts, by anyone, are ever the same.
+  const [edQuizQuestions, setEdQuizQuestions] = useState<QuizQuestion[]>(() =>
+    video.quizMode === "replay-on-wrong" ? pickRandomQuizSet(video.quiz ?? [], 8) : [],
+  );
+  useEffect(() => {
+    if (quizStarted && video.quizMode === "replay-on-wrong") {
+      setEdQuizQuestions(pickRandomQuizSet(video.quiz ?? [], 8));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quizStarted]);
   const lastAllowedTime = useRef(0);
+  const mainVideoRef = useRef<HTMLVideoElement>(null);
+  const [playbackPercent, setPlaybackPercent] = useState(0);
+  const resumeAfterTabReturn = useRef(false);
+
+  // If the advisor switches away to another browser tab while the video is playing, reset it to
+  // the beginning. When they come back, playback automatically restarts from 0 -- so leaving the
+  // tab always means genuinely rewatching from the start, not just a paused video waiting there.
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      const player = mainVideoRef.current;
+      if (!player || player.ended) return;
+      if (document.hidden) {
+        if (!player.paused) {
+          player.pause();
+          player.currentTime = 0;
+          lastAllowedTime.current = 0;
+          setPlaybackPercent(0);
+          resumeAfterTabReturn.current = true;
+        }
+      } else if (resumeAfterTabReturn.current) {
+        resumeAfterTabReturn.current = false;
+        player.currentTime = 0;
+        player.play().catch(() => { /* browser may block autoplay -- advisor can press play */ });
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, []);
   const requiresCompletion = video.requiresCompletion === true;
-  const canClose = !requiresCompletion || (videoCompleted && !video.quizMode);
+  const canClose = !requiresCompletion || (videoCompleted && !video.quizMode && caseScenarioPhase !== "intro" && caseScenarioPhase !== "playing");
 
   // Resolve the actual playback source. A direct `videoUrl` (e.g. a local/static
   // file) is used as-is; otherwise we exchange the S3 object `videoKey` for a
@@ -605,6 +1037,23 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(video.videoUrl ?? null);
   const [videoError, setVideoError] = useState<string | null>(null);
   const [videoLoading, setVideoLoading] = useState<boolean>(!video.videoUrl && !!video.videoKey);
+
+  // Report "currently watching this video" to the backend every 15s, so the Trainer Dashboard
+  // can show real-time activity. Stops once the video (or its case scenario) has completed.
+  useEffect(() => {
+    if (!token || videoCompleted) return;
+    const sendHeartbeat = () => {
+      fetch("/api/video-progress/heartbeat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ videoId: video.id, videoTitle: video.title, category: video.category }),
+      }).catch(() => { /* best-effort */ });
+    };
+    sendHeartbeat();
+    const interval = setInterval(sendHeartbeat, 15000);
+    return () => clearInterval(interval);
+  }, [token, video.id, video.title, video.category, videoCompleted]);
+
 
   useEffect(() => {
     if (video.videoUrl) {
@@ -652,6 +1101,54 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
     };
   }, [video.videoUrl, video.videoKey, token]);
 
+  // Case Scenario continuation step -- a second, separately-uploaded video that plays inside
+  // this same modal after the main video (and quiz, if any) finishes. Never shown as its own
+  // entry in the video list.
+  const [caseScenarioPhase, setCaseScenarioPhase] = useState<"not-started" | "intro" | "playing" | "done">("not-started");
+  const [caseScenarioUrl, setCaseScenarioUrl] = useState<string | null>(null);
+  const [caseScenarioLoading, setCaseScenarioLoading] = useState(false);
+  const [caseScenarioError, setCaseScenarioError] = useState<string | null>(null);
+
+  // Called wherever the flow previously just closed/completed -- inserts the Case Scenario
+  // step first if this video has one and it hasn't played yet, otherwise completes as before.
+  const advanceAfterMainContent = () => {
+    if (video.caseScenarioVideoKey && caseScenarioPhase === "not-started") {
+      setCaseScenarioPhase("intro");
+      return;
+    }
+    onComplete?.();
+  };
+
+  useEffect(() => {
+    if (caseScenarioPhase !== "playing" || !video.caseScenarioVideoKey) return;
+    let cancelled = false;
+    setCaseScenarioLoading(true);
+    setCaseScenarioError(null);
+    fetch(`/api/videos/play-url?key=${encodeURIComponent(video.caseScenarioVideoKey)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(body.error ?? `Request failed (${res.status})`);
+        }
+        return (await res.json()) as { url: string };
+      })
+      .then((data) => {
+        if (!cancelled) {
+          setCaseScenarioUrl(data.url);
+          setCaseScenarioLoading(false);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setCaseScenarioError(err instanceof Error ? err.message : "Unable to load case scenario video.");
+          setCaseScenarioLoading(false);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [caseScenarioPhase, video.caseScenarioVideoKey, token]);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
@@ -661,8 +1158,10 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
       <div className="bg-card rounded-2xl overflow-hidden shadow-2xl w-full max-w-4xl flex flex-col max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between px-5 py-4 border-b border-border shrink-0">
           <div className="flex flex-col">
-            <span className="text-[11px] font-bold text-primary uppercase tracking-wider">{video.courseName}</span>
             <h2 className="text-base font-bold text-foreground mt-0.5">{video.title}</h2>
+            {(caseScenarioPhase === "intro" || caseScenarioPhase === "playing") && (
+              <span className="text-[11px] font-bold text-primary uppercase tracking-wider">Case Scenario</span>
+            )}
           </div>
           {canClose && (
             <button
@@ -675,11 +1174,59 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
           )}
         </div>
 
-        {!quizStarted ? (
+        {caseScenarioPhase === "intro" ? (
+          <div className="flex flex-col items-center justify-center gap-5 p-10 text-center">
+            <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center">
+              <Play className="w-7 h-7 text-primary ml-0.5" />
+            </div>
+            <div>
+              <p className="text-xs font-black uppercase tracking-wider text-primary">Nice work!</p>
+              <h3 className="text-xl font-black text-foreground mt-1">Now let's see it in action</h3>
+              <p className="text-sm text-muted-foreground mt-2 max-w-sm">
+                Watch this real case scenario to see exactly how this situation plays out.
+              </p>
+            </div>
+            <Button onClick={() => setCaseScenarioPhase("playing")} className="gap-2 bg-primary hover:bg-primary/90" data-testid="button-start-case-scenario">
+              Continue to Case Scenario <ChevronRight className="w-4 h-4" />
+            </Button>
+          </div>
+        ) : caseScenarioPhase === "playing" ? (
+          <>
+            <div className="bg-black aspect-video w-full shrink-0">
+              {caseScenarioUrl ? (
+                <video
+                  src={caseScenarioUrl}
+                  controls
+                  autoPlay
+                  className="w-full h-full"
+                  onEnded={() => {
+                    setCaseScenarioPhase("done");
+                    onComplete?.();
+                  }}
+                  data-testid="case-scenario-player"
+                />
+              ) : caseScenarioLoading ? (
+                <div className="w-full h-full flex flex-col items-center justify-center text-white/60 gap-3">
+                  <div className="w-8 h-8 border-2 border-white/30 border-t-white/80 rounded-full animate-spin" />
+                  <p className="text-sm">Loading case scenario…</p>
+                </div>
+              ) : caseScenarioError ? (
+                <div className="w-full h-full flex flex-col items-center justify-center text-white/60 gap-3 px-6 text-center">
+                  <X className="w-10 h-10 opacity-40" />
+                  <p className="text-sm">{caseScenarioError}</p>
+                </div>
+              ) : null}
+            </div>
+            <div className="px-5 py-4">
+              <Badge variant="outline" className="text-xs">Case Scenario</Badge>
+            </div>
+          </>
+        ) : !quizStarted ? (
           <>
             <div className="bg-black aspect-video w-full shrink-0">
               {playbackUrl ? (
                 <video
+                  ref={mainVideoRef}
                   src={playbackUrl}
                   controls={!requiresCompletion}
                   autoPlay
@@ -694,6 +1241,10 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
                   onTimeUpdate={(event) => {
                     if (!event.currentTarget.seeking) {
                       lastAllowedTime.current = event.currentTarget.currentTime;
+                    }
+                    const { currentTime, duration } = event.currentTarget;
+                    if (duration && !Number.isNaN(duration)) {
+                      setPlaybackPercent(Math.min(100, Math.round((currentTime / duration) * 100)));
                     }
                   }}
                   onSeeking={(event) => {
@@ -718,7 +1269,11 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
                   className="w-full h-full"
                   onEnded={() => {
                     setVideoCompleted(true);
-                    if (video.quiz) setQuizStarted(true);
+                    if (video.quiz) {
+                      setQuizStarted(true);
+                    } else {
+                      advanceAfterMainContent();
+                    }
                   }}
                   data-testid="video-player"
                 />
@@ -740,12 +1295,23 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
               )}
             </div>
 
+            {playbackUrl && (
+              <div className="px-5 pt-3 flex items-center gap-3">
+                <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-primary rounded-full transition-[width] duration-150"
+                    style={{ width: `${playbackPercent}%` }}
+                    data-testid="video-progress-bar"
+                  />
+                </div>
+                <span className="text-xs font-bold text-muted-foreground tabular-nums w-10 text-right" data-testid="video-progress-percent">
+                  {playbackPercent}%
+                </span>
+              </div>
+            )}
+
             <div className="px-5 py-4 flex items-center justify-between">
               <div className="flex items-center gap-4">
-                <div className="flex items-center gap-1.5 text-muted-foreground text-sm">
-                  <Clock className="w-4 h-4" />
-                  <span>{video.duration} min</span>
-                </div>
                 <Badge variant="outline" className="text-xs">{video.category === "all" ? "General" : video.category}</Badge>
               </div>
               {video.quiz && (!requiresCompletion || videoCompleted) && !video.quizMode && (
@@ -768,7 +1334,7 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
         ) : (
           video.quizMode === "replay-on-wrong" ? (
             <EDFundamentalsQuiz
-              questions={video.quiz!}
+              questions={edQuizQuestions}
               quizTitle={video.quizTitle ?? "Module 1 – ED Fundamentals | Knowledge Check"}
               initialQuestionIndex={quizQuestionIndex}
               replayCount={replayCount}
@@ -788,8 +1354,24 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
                 setReplayCount((previous) => previous + 1);
                 setQuizStarted(false);
                 setVideoCompleted(false);
+                if (token) {
+                  fetch("/api/video-progress/quiz-attempt", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+                    body: JSON.stringify({ videoId: video.id, videoTitle: video.title, passed: false }),
+                  }).catch(() => { /* best-effort */ });
+                }
               }}
-              onComplete={() => onComplete?.()}
+              onComplete={() => {
+                if (token) {
+                  fetch("/api/video-progress/quiz-attempt", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+                    body: JSON.stringify({ videoId: video.id, videoTitle: video.title, passed: true }),
+                  }).catch(() => { /* best-effort */ });
+                }
+                advanceAfterMainContent();
+              }}
               onClose={onClose}
             />
           ) : (
@@ -811,7 +1393,7 @@ function VideoCard({ video, onPlay }: { video: Video; onPlay: (v: Video) => void
     <div
       data-testid={`video-card-${video.id}`}
       onClick={() => !video.isLocked && onPlay(video)}
-      className={`group relative bg-card border border-border rounded-xl overflow-hidden hover:shadow-md transition-all duration-200 cursor-pointer ${video.isLocked ? "opacity-60 cursor-not-allowed" : ""}`}
+      className={`group relative bg-card border border-border rounded-2xl overflow-hidden shadow-sm hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200 cursor-pointer ${video.isLocked ? "opacity-60 cursor-not-allowed hover:translate-y-0 hover:shadow-sm" : ""}`}
     >
       <div className="aspect-video bg-gradient-to-br from-[var(--color-sd-red-50)] to-[var(--color-blue-50)] relative flex items-center justify-center">
         <div className={`w-12 h-12 rounded-full flex items-center justify-center transition-transform duration-200 group-hover:scale-110 ${video.isCompleted ? "bg-[var(--color-green)]" : video.isLocked ? "bg-border" : "bg-primary"}`}>
@@ -840,12 +1422,7 @@ function VideoCard({ video, onPlay }: { video: Video; onPlay: (v: Video) => void
         )}
       </div>
       <div className="p-4 flex flex-col gap-1.5">
-        <p className="text-[11px] font-semibold text-primary uppercase tracking-wide truncate">{video.courseName}</p>
         <h3 className="text-sm font-bold text-foreground leading-snug line-clamp-2">{video.title}</h3>
-        <div className="flex items-center gap-1.5 mt-1 text-muted-foreground">
-          <Clock className="w-3.5 h-3.5" />
-          <span className="text-xs">{video.duration} min</span>
-        </div>
       </div>
     </div>
   );
@@ -876,15 +1453,23 @@ const MOCK_VIDEOS_BASE: Omit<Video, "isLocked">[] = [
   { id: 7, title: "Refund Edge Cases", courseName: "Returns & Refunds", duration: 18, isCompleted: false, category: "Post-Delivery" },
   { id: 8, title: "Returns Management", courseName: "Returns & Refunds", duration: 22, isCompleted: false, category: "Post-Delivery" },
   {
-    id: 9,
-    title: "ED Introduction",
+    id: 14,
+    title: "Introduction to Escalation Desk",
     courseName: "Escalation & Quality",
-    duration: 5,
+    duration: 2,
     isCompleted: false,
     category: "ED",
-    videoKey: "ED_intro.mp4",
-    quiz: ED_QUIZ,
+    videoUrl: "http://localhost:8080/local-videos/Introduction to Escalation Desk.mp4",
+    videoKey: "introduction_toEscalation_desk.mp4",
+    quiz: ED_FUNDAMENTALS_QUIZ,
+    quizMode: "replay-on-wrong",
+    quizTitle: "Module 1 – ED Fundamentals | Knowledge Check",
+    requiresCompletion: true,
   },
+  { id: 15, title: "Reviewing the Escalated Case", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Reviewing the Escalated Case.mp4", videoKey: "Reviewing_the_Escalated_Case.mp4", quiz: REVIEWING_ESCALATED_CASE_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Reviewing the Escalated Case | Knowledge Check", requiresCompletion: true },
+  { id: 16, title: "Non-Connect Handling", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Non-Connect Handling.mp4", videoKey: "Non_Connect_Handling.mp4", quiz: NON_CONNECT_HANDLING_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Non-Connect Handling | Knowledge Check", requiresCompletion: true },
+  { id: 17, title: "2nd Non-Connect & Refund Cases", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/2nd Non-Connect & Refund Cases.mp4", videoKey: "2nd_Non_Connect_Refund_Cases.mp4", quiz: SECOND_NON_CONNECT_REFUND_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "2nd Non-Connect & Refund Cases | Knowledge Check", requiresCompletion: true },
+  { id: 18, title: "Escalation Reasons", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Escalation Reasons.mp4", videoKey: "Escalation_Reasons.mp4", quiz: ESCALATION_REASONS_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Escalation Reasons | Knowledge Check", requiresCompletion: true },
   {
     id: 13,
     title: "Escalating to Internal Team",
@@ -892,34 +1477,46 @@ const MOCK_VIDEOS_BASE: Omit<Video, "isLocked">[] = [
     duration: 15,
     isCompleted: false,
     category: "ED",
+    videoUrl: "http://localhost:8080/local-videos/Escalating to internal teams.mp4",
     videoKey: "Escalating_to_internal_team.mp4",
-    quiz: INTERNAL_TEAM_QUIZ,
-    requiresCompletion: true,
-  },
-  {
-    id: 14,
-    title: "Introduction to Escalation Desk",
-    courseName: "Escalation & Quality",
-    duration: 2,
-    isCompleted: false,
-    category: "ED",
-    videoKey: "introduction_toEscalation_desk.mp4",
-    quiz: ED_FUNDAMENTALS_QUIZ,
+    quiz: INTERNAL_TEAM_QUIZ_POOL,
     quizMode: "replay-on-wrong",
-    quizTitle: "Module 1 – ED Fundamentals | Knowledge Check",
+    quizTitle: "Escalating to Internal Teams | Knowledge Check",
     requiresCompletion: true,
   },
-  { id: 10, title: "QC Standards & Fake QC Detection", courseName: "Escalation & Quality", duration: 25, isCompleted: false, category: "ED" },
+  { id: 27, title: "Points of Contact", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Points of Contact.mp4", videoKey: "Points_of_Contact.mp4", quiz: POINTS_OF_CONTACT_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Points of Contact | Knowledge Check", requiresCompletion: true },
+  { id: 28, title: "Tools & Their Uses", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Tools & Their Uses.mp4", videoKey: "Tools_Their_Uses.mp4", quiz: TOOLS_USES_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Tools & Their Uses | Knowledge Check", requiresCompletion: true },
+  { id: 29, title: "Order Refusal & Cancellation Scenarios", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Order Refusal & Cancellation Scenarios.mp4", videoKey: "Order_Refusal_Cancellation_Scenarios.mp4", quiz: ORDER_REFUSAL_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Order Refusal & Cancellation Scenarios | Knowledge Check", requiresCompletion: true },
+  { id: 30, title: "Warranty Related Issue", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Warranty Related Issue.mp4", videoKey: "Warranty_Related_Issue.mp4", quiz: WARRANTY_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Warranty Related Issue | Knowledge Check", requiresCompletion: true },
+  { id: 31, title: "DSPD Not Marked 5 Days", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/DSPD Not Marked 5 Days.mp4", videoKey: "DSPD_Not_Marked_5_Days.mp4", quiz: DSPD_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "DSPD Not Marked 5 Days | Knowledge Check", requiresCompletion: true },
+  { id: 32, title: "Reverse Pickup — Multiple Failed Attempts", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Reverse Pickup — Multiple Failed Attempts.mp4", videoKey: "Reverse_Pickup_Multiple_Failed_Attempts.mp4", quiz: REVERSE_PICKUP_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Reverse Pickup — Multiple Failed Attempts | Knowledge Check", requiresCompletion: true },
+  { id: 33, title: "PDWP Escalation Process", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/PDWP Escalation Process.mp4", videoKey: "PDWP_Escalation_Process.mp4", quiz: PDWP_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "PDWP Escalation Process | Knowledge Check", requiresCompletion: true },
+  { id: 34, title: "APUC Cases Handling", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/APUC Cases Handling.mp4", videoKey: "APUC_Cases_Handling.mp4", quiz: APUC_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "APUC Cases Handling | Knowledge Check", requiresCompletion: true },
+  { id: 35, title: "11+ Ageing Cases (PUC Not Marked) — Decision Rules", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/11+ Ageing Cases (PUC Not Marked) — Decision Rules.mp4", videoKey: "11_Ageing_Cases_PUC_Not_Marked_Decision_Rules.mp4", quiz: AGEING_DECISION_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "11+ Ageing Cases — Decision Rules | Knowledge Check", requiresCompletion: true },
+  { id: 36, title: "11+ Ageing Cases (PUC Not Marked) — Advisor Scripts", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/11+ Ageing Cases (PUC Not Marked) — Advisor Scripts.mp4", videoKey: "11_Ageing_Cases_PUC_Not_Marked_Advisor_Scripts.mp4", quiz: AGEING_SCRIPTS_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "11+ Ageing Cases — Advisor Scripts | Knowledge Check", requiresCompletion: true },
+  { id: 37, title: "RFV → NEFT Reversal — ED-Level Allowed Cases", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/RFV → NEFT Reversal — ED-Level Allowed Cases.mp4", videoKey: "RFV_to_NEFT_Reversal_ED_Level_Allowed_Cases.mp4", quiz: RFV_NEFT_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "RFV to NEFT Reversal | Knowledge Check", requiresCompletion: true },
+  { id: 38, title: "Effective Objection Handling at the ED", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Effective Objection Handling at the ED.mp4", videoKey: "Effective_Objection_Handling_at_the_ED.mp4", requiresCompletion: true },
+  { id: 39, title: "Saying “No” — and Opening the Call Right", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Saying “No” — and Opening the Call Right.mp4", videoKey: "Saying_No_and_Opening_the_Call_Right.mp4", requiresCompletion: true },
+  { id: 40, title: "Power Statements — When to Use Them", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Power_Statements_When_to_Use_Them.mp4", requiresCompletion: true },
+  { id: 41, title: "EOD", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/EOD.mp4", videoKey: "EOD.mp4", quiz: EOD_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "EOD | Knowledge Check", requiresCompletion: true },
+  { id: 42, title: "Courier charge extra", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Courier Boy Extra Charge.mp4", videoKey: "Courier_Charge_Extra.mp4", quiz: COURIER_CHARGE_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Courier Charge Extra | Knowledge Check", requiresCompletion: true },
+  { id: 43, title: "Account Deletion Handling", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Account Deletion Handling.mp4", videoKey: "Account_Deletion_Handling.mp4", quiz: ACCOUNT_DELETION_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Account Deletion Handling | Knowledge Check", requiresCompletion: true },
+  { id: 44, title: "RPI Denial – Script", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/RPI Denial – Script.mp4", videoKey: "RPI_Denial_Script.mp4", requiresCompletion: true },
   { id: 11, title: "Active Listening Techniques", courseName: "Soft Skills & Communication", duration: 22, isCompleted: false, category: "all" },
   { id: 12, title: "Empathy & Rapport Building", courseName: "Soft Skills & Communication", duration: 18, isCompleted: false, category: "all" },
 ];
 
-// Local-storage key for completed video IDs (until full backend integration)
-const LS_COMPLETED_KEY = "lms_completed_video_ids";
+// Local-storage key for completed video IDs -- scoped per-employee (by their real employee ID)
+// so switching to a different account on the same browser never shows another person's
+// completed videos. Falls back to a generic key only if we somehow don't know who's logged in
+// yet, which should self-correct once the employee record loads.
+function completedIdsKey(employeeId?: string | null): string {
+  return employeeId ? `lms_completed_video_ids_${employeeId}` : "lms_completed_video_ids_unknown";
+}
 
-function loadCompletedIds(): Set<number> {
+function loadCompletedIds(employeeId?: string | null): Set<number> {
   try {
-    const raw = localStorage.getItem(LS_COMPLETED_KEY);
+    const raw = localStorage.getItem(completedIdsKey(employeeId));
     if (!raw) return new Set();
     return new Set(JSON.parse(raw) as number[]);
   } catch {
@@ -927,9 +1524,9 @@ function loadCompletedIds(): Set<number> {
   }
 }
 
-function saveCompletedIds(ids: Set<number>) {
+function saveCompletedIds(ids: Set<number>, employeeId?: string | null) {
   try {
-    localStorage.setItem(LS_COMPLETED_KEY, JSON.stringify([...ids]));
+    localStorage.setItem(completedIdsKey(employeeId), JSON.stringify([...ids]));
   } catch { /* ignore */ }
 }
 
@@ -944,11 +1541,149 @@ function makeVideosAvailable(
 }
 
 // --- Main Page ---
+// ─────────────────────────────────────────────────────────────────────────────
+// Floating ED Training Assistant -- appears only while browsing the ED category,
+// reusing the same real, knowledge-base-grounded /api/ed-bot/chat backend.
+// ─────────────────────────────────────────────────────────────────────────────
+interface EDBotChatMessage {
+  role: "user" | "model";
+  text: string;
+}
+
+function edBotApiPost(path: string, token: string, body: unknown) {
+  return fetch(`/api${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  }).then(async (r) => {
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data?.error ?? "Something went wrong.");
+    return data;
+  });
+}
+
+function FloatingEDBot() {
+  const { token } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [messages, setMessages] = useState<EDBotChatMessage[]>([
+    { role: "model", text: "Hi! Ask me about any ED scenario, TAT, disposition, or point of contact — I'll explain it using the real ED training material." },
+  ]);
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages, sending]);
+
+  const send = async (text: string) => {
+    if (!text.trim() || sending || !token) return;
+    setError(null);
+    setMessages((prev) => [...prev, { role: "user", text: text.trim() }]);
+    setInput("");
+    setSending(true);
+    try {
+      const historyForApi = messages.slice(1);
+      const data = await edBotApiPost("/ed-bot/chat", token, { message: text.trim(), history: historyForApi });
+      setMessages((prev) => [...prev, { role: "model", text: data.reply }]);
+    } catch (err: any) {
+      setError(err?.message ?? "The bot couldn't respond right now.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <>
+      {/* floating launcher button, bottom-right */}
+      <motion.button
+        onClick={() => setOpen((o) => !o)}
+        initial={{ scale: 0 }}
+        animate={{ scale: 1 }}
+        whileHover={{ scale: 1.08 }}
+        whileTap={{ scale: 0.94 }}
+        className="fixed bottom-6 right-6 z-40 w-14 h-14 rounded-full shadow-xl flex items-center justify-center"
+        style={{ background: "linear-gradient(135deg, #7C3AED, #4C1D95)" }}
+      >
+        {open ? <X className="w-6 h-6 text-white" /> : <Bot className="w-6 h-6 text-white" />}
+      </motion.button>
+
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            className="fixed bottom-24 right-6 z-40 w-[360px] max-w-[calc(100vw-3rem)] h-[480px] max-h-[calc(100vh-160px)] bg-card border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="px-4 py-3 shrink-0 flex items-center gap-2" style={{ background: "linear-gradient(135deg, #7C3AED, #4C1D95)" }}>
+              <Sparkles className="w-4 h-4 text-white" />
+              <p className="text-white font-bold text-sm">ED Training Assistant</p>
+            </div>
+
+            <div ref={scrollRef} className="flex-1 overflow-y-auto flex flex-col gap-2.5 p-3">
+              {messages.map((msg, i) => (
+                <div key={i} className={`flex gap-2 ${msg.role === "user" ? "flex-row-reverse" : ""}`}>
+                  <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${msg.role === "user" ? "bg-primary" : "bg-purple-600"}`}>
+                    {msg.role === "user" ? <User className="w-3 h-3 text-white" /> : <Bot className="w-3 h-3 text-white" />}
+                  </div>
+                  <div className={`rounded-2xl px-3 py-2 max-w-[78%] text-xs whitespace-pre-wrap ${msg.role === "user" ? "bg-primary text-white rounded-tr-sm" : "bg-muted text-foreground rounded-tl-sm"}`}>
+                    {msg.text}
+                  </div>
+                </div>
+              ))}
+              {sending && (
+                <div className="flex gap-2">
+                  <div className="w-6 h-6 rounded-full bg-purple-600 flex items-center justify-center shrink-0"><Bot className="w-3 h-3 text-white" /></div>
+                  <div className="bg-muted rounded-2xl rounded-tl-sm px-3 py-2.5 flex items-center gap-1">
+                    {[0, 1, 2].map((i) => (
+                      <motion.span key={i} className="w-1 h-1 rounded-full bg-muted-foreground" animate={{ opacity: [0.3, 1, 0.3] }} transition={{ duration: 1, repeat: Infinity, delay: i * 0.15 }} />
+                    ))}
+                  </div>
+                </div>
+              )}
+              {error && <p className="text-[11px] text-red-600 bg-red-50 border border-red-200 rounded-lg px-2 py-1.5">{error}</p>}
+            </div>
+
+            <div className="flex items-center gap-1.5 p-2.5 border-t border-border shrink-0">
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }}
+                placeholder="Ask about ED..."
+                className="flex-1 text-xs border border-border rounded-full px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary/30"
+              />
+              <button onClick={() => send(input)} disabled={sending || !input.trim()} className="w-8 h-8 rounded-full bg-primary hover:bg-primary/90 disabled:opacity-40 flex items-center justify-center shrink-0">
+                <Send className="w-3.5 h-3.5 text-white" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
 export default function VideosPage() {
   const [activeCategory, setActiveCategory] = useState("all");
+  const [allMenuOpen, setAllMenuOpen] = useState(false);
   const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
-  const [completedIds, setCompletedIds] = useState<Set<number>>(() => loadCompletedIds());
-  const { token } = useAuth();
+  const { token, employee } = useAuth();
+  const currentEmployeeId = employee?.employeeId ?? null;
+  const [completedIds, setCompletedIds] = useState<Set<number>>(new Set());
+  const [completedIdsLoadedFor, setCompletedIdsLoadedFor] = useState<string | null>(null);
+
+  // Load this specific employee's completed videos once we know who's actually logged in --
+  // and RELOAD if the logged-in account changes (e.g. logging out and into a different account
+  // in the same browser tab), so no one ever inherits someone else's completion history.
+  useEffect(() => {
+    if (currentEmployeeId && completedIdsLoadedFor !== currentEmployeeId) {
+      setCompletedIds(loadCompletedIds(currentEmployeeId));
+      setCompletedIdsLoadedFor(currentEmployeeId);
+    }
+  }, [currentEmployeeId, completedIdsLoadedFor]);
+
   const authRequest = token ? { headers: { Authorization: `Bearer ${token}` } } : undefined;
   const { data: courses, isLoading: coursesLoading } = useListCourses({
     request: authRequest,
@@ -965,15 +1700,15 @@ export default function VideosPage() {
 
   // Merge API completions into our local set on first load
   useEffect(() => {
-    if (completedLessonIds.size > 0) {
+    if (completedLessonIds.size > 0 && currentEmployeeId) {
       setCompletedIds((prev) => {
         const merged = new Set([...prev, ...completedLessonIds]);
-        saveCompletedIds(merged);
+        saveCompletedIds(merged, currentEmployeeId);
         return merged;
       });
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [myProgress]);
+  }, [myProgress, currentEmployeeId]);
 
   const apiVideos = (courses ?? []).flatMap((course) => {
     const courseCategory = COURSE_CATEGORY_MAP[course.title] ?? "all";
@@ -999,9 +1734,19 @@ export default function VideosPage() {
     setCompletedIds((prev) => {
       const next = new Set(prev);
       next.add(videoId);
-      saveCompletedIds(next);
+      saveCompletedIds(next, currentEmployeeId);
       return next;
     });
+    // Report completion to the backend too, not just localStorage, so trainers can actually
+    // see this activity on their dashboard.
+    if (token) {
+      const video = videosToShow.find((v) => v.id === videoId);
+      fetch("/api/video-progress/mark-complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ videoId, videoTitle: video?.title, category: video?.category }),
+      }).catch(() => { /* best-effort -- local completion state already updated above */ });
+    }
   };
 
   const filtered = activeCategory === "all"
@@ -1019,13 +1764,60 @@ export default function VideosPage() {
             <p className="text-sm text-muted-foreground mt-0.5">{completedCount} of {videosToShow.length} completed</p>
           </div>
           <div className="text-right">
-            <p className="text-2xl font-bold text-foreground">{Math.round((completedCount / videosToShow.length) * 100) || 0}%</p>
+            <p className="text-2xl font-bold text-primary">{Math.round((completedCount / videosToShow.length) * 100) || 0}%</p>
             <p className="text-xs text-muted-foreground">Overall progress</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1 bg-muted/60 rounded-xl p-1 w-fit border border-border" data-testid="video-category-tabs">
-          {CATEGORIES.map((cat) => (
+        <div className="flex items-center gap-1.5 bg-muted/60 rounded-xl p-1.5 w-fit border border-border shadow-sm" data-testid="video-category-tabs">
+          <div className="relative">
+            <button
+              data-testid="tab-all"
+              onClick={() => setAllMenuOpen((open) => !open)}
+              aria-haspopup="menu"
+              aria-expanded={allMenuOpen}
+              className={`flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-semibold transition-all duration-150 ${
+                activeCategory === "all"
+                  ? "bg-card text-primary shadow-sm border border-border"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              All
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${allMenuOpen ? "rotate-180" : ""}`} />
+            </button>
+            {allMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setAllMenuOpen(false)} />
+                <div
+                  role="menu"
+                  aria-label="Browse by category"
+                  data-testid="all-dropdown-menu"
+                  className="absolute left-0 top-full mt-2 w-52 bg-card border border-border rounded-xl shadow-lg overflow-hidden z-20 py-1"
+                >
+                  {CATEGORIES.filter((cat) => cat.value !== "all").map((cat) => (
+                    <button
+                      key={cat.value}
+                      role="menuitem"
+                      data-testid={`dropdown-item-${cat.value}`}
+                      onClick={() => {
+                        setActiveCategory(cat.value);
+                        setAllMenuOpen(false);
+                      }}
+                      className={`flex items-center justify-between w-full text-left px-4 py-2.5 text-sm font-medium transition-colors ${
+                        activeCategory === cat.value
+                          ? "text-primary bg-primary/5"
+                          : "text-foreground hover:bg-muted/60"
+                      }`}
+                    >
+                      {cat.label}
+                      {activeCategory === cat.value && <Check className="w-3.5 h-3.5" />}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+          {CATEGORIES.filter((cat) => cat.value !== "all").map((cat) => (
             <button
               key={cat.value}
               data-testid={`tab-${cat.value}`}
@@ -1047,8 +1839,34 @@ export default function VideosPage() {
         </div>
 
         {isLoading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
             {Array.from({ length: 8 }).map((_, i) => <VideoCardSkeleton key={i} />)}
+          </div>
+        ) : activeCategory === "all" ? (
+          <div className="flex flex-col gap-3 max-w-2xl">
+            {CATEGORIES.filter((cat) => cat.value !== "all").map((cat) => {
+              const catVideos = videosToShow.filter((v) => v.category === cat.value);
+              const catCompleted = catVideos.filter((v) => v.isCompleted).length;
+              return (
+                <button
+                  key={cat.value}
+                  onClick={() => setActiveCategory(cat.value)}
+                  data-testid={`serial-list-${cat.value}`}
+                  className="flex items-center justify-between w-full text-left bg-card border border-border rounded-2xl px-5 py-4 hover:shadow-md hover:border-primary/30 transition-all"
+                >
+                  <div>
+                    <p className="font-bold text-foreground">{cat.label}</p>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      {catVideos.length} video{catVideos.length === 1 ? "" : "s"}
+                      {catVideos.length > 0 && ` • ${catCompleted} completed`}
+                    </p>
+                  </div>
+                  <span className="w-8 h-8 rounded-full border border-border flex items-center justify-center text-muted-foreground shrink-0">
+                    <ChevronRight className="w-4 h-4" />
+                  </span>
+                </button>
+              );
+            })}
           </div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-center">
@@ -1059,7 +1877,7 @@ export default function VideosPage() {
             <p className="text-sm text-muted-foreground">Check back once new content is published.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
             {filtered.map((v) => (
               <VideoCard key={v.id} video={v} onPlay={setPlayingVideo} />
             ))}
@@ -1077,6 +1895,8 @@ export default function VideosPage() {
           }}
         />
       )}
+
+      {activeCategory === "ED" && <FloatingEDBot />}
     </AppLayout>
   );
 }

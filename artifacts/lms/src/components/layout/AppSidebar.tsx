@@ -1,7 +1,12 @@
+import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
-import { LayoutGrid, Video, CheckSquare, Bell, Trophy, Award, Bot, BarChart3, LogOut, ShieldCheck } from "lucide-react";
+import { LayoutGrid, Video, CheckSquare, Bell, Trophy, Award, Bot, BarChart3, LogOut, ShieldCheck, Gamepad2 } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import useAuth from "@/hooks/use-auth";
+
+function apiGet(path: string, token: string) {
+  return fetch(`/api${path}`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => (r.ok ? r.json() : null));
+}
 
 function NavItem({
   href,
@@ -14,7 +19,7 @@ function NavItem({
   icon: any;
   label: string;
   badge?: string;
-  badgeType?: "red" | "green";
+  badgeType?: "red" | "green" | "neutral";
 }) {
   const [location] = useLocation();
   const isActive = location === href || location.startsWith(`${href}/`);
@@ -37,6 +42,8 @@ function NavItem({
             className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
               badgeType === "green"
                 ? "bg-[var(--color-green-50)] text-[var(--color-green)]"
+                : badgeType === "neutral"
+                ? "bg-muted text-muted-foreground"
                 : "bg-primary text-primary-foreground"
             }`}
           >
@@ -48,9 +55,70 @@ function NavItem({
   );
 }
 
+// Real, live-computed badge counts for the nav items -- replaces the previous hardcoded
+// badge="1" / badge="5" placeholders with numbers that actually reflect current state.
+function useNavBadgeCounts() {
+  const { token, employee } = useAuth();
+  const [unreadNotifs, setUnreadNotifs] = useState(0);
+  const [pendingPkt, setPendingPkt] = useState(0);
+  const [achievementsUnlocked, setAchievementsUnlocked] = useState(0);
+  const [certificationsEarned, setCertificationsEarned] = useState(0);
+
+  useEffect(() => {
+    if (!token) return;
+
+    const refresh = () => {
+      apiGet("/notifications/my", token).then((data) => {
+        if (data) setUnreadNotifs(data.filter((n: any) => !n.isRead).length);
+      });
+
+      Promise.all([apiGet("/toll-gate-groups", token), apiGet("/pkt/history", token)]).then(([groupsData, historyData]) => {
+        const groups = groupsData?.tollGates ?? [];
+        const history = historyData ?? [];
+        const availableIds = new Set(groups.filter((g: any) => g.available).map((g: any) => g.id));
+        const attemptedIds = new Set(history.map((h: any) => String(h.moduleId ?? h.id)));
+        let pending = 0;
+        availableIds.forEach((id: any) => { if (!attemptedIds.has(String(id))) pending++; });
+        setPendingPkt(pending);
+
+        const passed = new Set(
+          history
+            .filter((h: any) => h.totalQuestions > 0 && h.correct / h.totalQuestions >= 0.85)
+            .map((h: any) => h.moduleId),
+        );
+        setCertificationsEarned(passed.size);
+      });
+
+      Promise.all([
+        apiGet("/attendance/streak", token),
+        apiGet("/attendance/batch", token),
+        apiGet("/leaderboard", token),
+      ]).then(([streakData, batchData, lbData]) => {
+        const streak = streakData?.currentStreak ?? 0;
+        const attendancePct = batchData?.percentage ?? 0;
+        const selfEntry = (lbData ?? []).find((e: any) => e.employeeId === employee?.id);
+        const rank = selfEntry?.rank ?? null;
+        let unlocked = 0;
+        if (streak >= 7) unlocked++;
+        if (attendancePct >= 90) unlocked++;
+        if (rank !== null && rank <= 3) unlocked++;
+        if (streak >= 30) unlocked++;
+        setAchievementsUnlocked(unlocked);
+      });
+    };
+
+    refresh();
+    const id = setInterval(refresh, 60000);
+    return () => clearInterval(id);
+  }, [token, employee]);
+
+  return { unreadNotifs, pendingPkt, achievementsUnlocked, certificationsEarned };
+}
+
 export function AppSidebar() {
   const { employee, logout } = useAuth();
   const [, navigate] = useLocation();
+  const { unreadNotifs, pendingPkt, achievementsUnlocked, certificationsEarned } = useNavBadgeCounts();
 
   const handleLogout = () => {
     logout();
@@ -93,26 +161,31 @@ export function AppSidebar() {
           <p className="text-[11px] font-bold text-muted-foreground/60 uppercase tracking-wider mb-2 px-3">Learning</p>
           <div className="flex flex-col gap-0.5">
             <NavItem href="/videos" icon={Video} label="Videos" />
-            <NavItem href="/pkt" icon={CheckSquare} label="PKT" badge="1" />
+            <NavItem href="/pkt" icon={CheckSquare} label="PKT" badge={pendingPkt > 0 ? String(pendingPkt) : undefined} />
           </div>
         </div>
 
         <div>
+          <p className="text-[11px] font-bold text-muted-foreground/60 uppercase tracking-wider mb-2 px-3">Gamification</p>
+          <NavItem href="/arcade" icon={Gamepad2} label="SnapLand Jump" badge="New" badgeType="green" />
+        </div>
+
+        <div>
           <p className="text-[11px] font-bold text-muted-foreground/60 uppercase tracking-wider mb-2 px-3">Updates</p>
-          <NavItem href="/notifications" icon={Bell} label="What's New" badge="5" />
+          <NavItem href="/notifications" icon={Bell} label="What's New" badge={unreadNotifs > 0 ? String(unreadNotifs) : undefined} />
         </div>
 
         <div>
           <p className="text-[11px] font-bold text-muted-foreground/60 uppercase tracking-wider mb-2 px-3">Progress</p>
           <div className="flex flex-col gap-0.5">
-            <NavItem href="/achievements" icon={Trophy} label="Achievements" />
-            <NavItem href="/certifications" icon={Award} label="Certifications" />
+            <NavItem href="/achievements" icon={Trophy} label="Achievements" badge={achievementsUnlocked > 0 ? String(achievementsUnlocked) : undefined} badgeType="green" />
+            <NavItem href="/certifications" icon={Award} label="Certifications" badge={certificationsEarned > 0 ? String(certificationsEarned) : undefined} badgeType="green" />
           </div>
         </div>
 
         <div>
           <p className="text-[11px] font-bold text-muted-foreground/60 uppercase tracking-wider mb-2 px-3">Assistance</p>
-          <NavItem href="/ai-coach" icon={Bot} label="Practice with AI" badge="Live" badgeType="green" />
+          <NavItem href="/ai-coach" icon={Bot} label="Practice with AI" badge="Soon" badgeType="neutral" />
           {canReviewVoicePractice && <NavItem href="/voice-practice-results" icon={BarChart3} label="Voice Coach Results" />}
         </div>
       </div>

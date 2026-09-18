@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -491,9 +492,108 @@ function PracticeScenarios() {
 
 type VoiceState = "idle" | "bot-speaking" | "listening" | "processing" | "feedback";
 
-function VoiceCoach() {
+// ─── Premium animated voice orb (ChatGPT/Gemini-style) -- reacts visually to conversation
+// state instead of being a plain mic icon. Pure CSS/SVG + framer-motion, no external assets. ──
+function VoiceOrb({ state, onClick, disabled }: {
+  state: "idle" | "listening" | "bot-speaking" | "processing" | "feedback";
+  onClick?: () => void;
+  disabled?: boolean;
+}) {
+  const isListening = state === "listening";
+  const isSpeaking = state === "bot-speaking";
+  const isProcessing = state === "processing";
+  const isResting = state === "idle" || state === "feedback";
+
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`relative w-24 h-24 rounded-full flex items-center justify-center transition-opacity duration-200 ${disabled ? "opacity-40 cursor-not-allowed" : "cursor-pointer"}`}
+    >
+      <motion.div
+        className="absolute inset-0 rounded-full blur-xl pointer-events-none"
+        style={{
+          background: isListening
+            ? "radial-gradient(circle, rgba(239,68,68,0.55), transparent 70%)"
+            : isSpeaking
+            ? "radial-gradient(circle, rgba(59,130,246,0.5), transparent 70%)"
+            : "radial-gradient(circle, rgba(226,35,26,0.4), transparent 70%)",
+        }}
+        animate={{ scale: isListening ? [1, 1.25, 1] : isSpeaking ? [1, 1.15, 1] : [1, 1.06, 1] }}
+        transition={{ duration: isListening ? 1 : 1.8, repeat: Infinity, ease: "easeInOut" }}
+      />
+
+      {isProcessing && (
+        <motion.div
+          className="absolute inset-[-6px] rounded-full pointer-events-none"
+          style={{ background: "conic-gradient(from 0deg, transparent, rgba(226,35,26,0.7), transparent 40%)" }}
+          animate={{ rotate: 360 }}
+          transition={{ duration: 1.1, repeat: Infinity, ease: "linear" }}
+        />
+      )}
+
+      {isListening && (
+        <>
+          <motion.span
+            className="absolute inset-0 rounded-full border-2 border-red-400 pointer-events-none"
+            animate={{ scale: [1, 1.6], opacity: [0.6, 0] }}
+            transition={{ duration: 1.4, repeat: Infinity, ease: "easeOut" }}
+          />
+          <motion.span
+            className="absolute inset-0 rounded-full border-2 border-red-300 pointer-events-none"
+            animate={{ scale: [1, 1.9], opacity: [0.4, 0] }}
+            transition={{ duration: 1.4, delay: 0.35, repeat: Infinity, ease: "easeOut" }}
+          />
+        </>
+      )}
+
+      <motion.div
+        className="relative w-20 h-20 rounded-full flex items-center justify-center shadow-lg"
+        style={{
+          background: isListening
+            ? "linear-gradient(135deg, #ef4444, #dc2626)"
+            : isSpeaking
+            ? "linear-gradient(135deg, #3b82f6, #2563eb)"
+            : "linear-gradient(135deg, #E2231A, #A8170F)",
+        }}
+        animate={{ scale: isResting ? [1, 1.03, 1] : 1 }}
+        transition={{ duration: 2.4, repeat: isResting ? Infinity : 0, ease: "easeInOut" }}
+      >
+        {isListening ? (
+          <div className="flex items-end gap-[3px] h-7">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <motion.span
+                key={i}
+                className="w-[3px] bg-white rounded-full"
+                animate={{ height: ["30%", "100%", "45%", "80%", "30%"] }}
+                transition={{ duration: 0.9, repeat: Infinity, delay: i * 0.1, ease: "easeInOut" }}
+              />
+            ))}
+          </div>
+        ) : isSpeaking ? (
+          <Volume2 className="w-8 h-8 text-white" />
+        ) : isProcessing ? (
+          <div className="flex gap-1">
+            {[0, 1, 2].map((i) => (
+              <motion.span
+                key={i}
+                className="w-2 h-2 rounded-full bg-white"
+                animate={{ opacity: [0.3, 1, 0.3] }}
+                transition={{ duration: 1, repeat: Infinity, delay: i * 0.2 }}
+              />
+            ))}
+          </div>
+        ) : (
+          <Mic className="w-8 h-8 text-white" />
+        )}
+      </motion.div>
+    </button>
+  );
+}
+
+function VoiceCoach({ initialScenario, onExit }: { initialScenario?: VoiceScenario; onExit?: () => void } = {}) {
   const { token } = useAuth();
-  const [scenario, setScenario] = useState<VoiceScenario | null>(null);
+  const [scenario, setScenario] = useState<VoiceScenario | null>(initialScenario ?? null);
   const [stepIdx, setStepIdx] = useState(0);
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [transcript, setTranscript] = useState("");
@@ -525,6 +625,14 @@ function VoiceCoach() {
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
 
   useEffect(() => {
+    // Warm up the browser's voice list (loads asynchronously on first use in some browsers).
+    window.speechSynthesis.getVoices();
+    const handleVoicesChanged = () => window.speechSynthesis.getVoices();
+    window.speechSynthesis.addEventListener("voiceschanged", handleVoicesChanged);
+    return () => window.speechSynthesis.removeEventListener("voiceschanged", handleVoicesChanged);
+  }, []);
+
+  useEffect(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const w = window as any;
     const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
@@ -538,14 +646,35 @@ function VoiceCoach() {
     try { recogRef.current?.abort?.(); } catch { /* noop */ }
   }, []);
 
+  // Picks the best available Indian-English voice installed on this machine. Windows/Chrome
+  // ship a genuinely natural-sounding neural voice for free ("Microsoft Neerja Online (Natural)"
+  // or similar) -- the robotic sound usually just means the browser fell back to a default
+  // voice instead of that one. This actively searches for and selects the best option.
+  const pickBestVoice = (): SpeechSynthesisVoice | null => {
+    const voices = window.speechSynthesis.getVoices();
+    if (!voices.length) return null;
+    const enIN = voices.filter((v) => v.lang?.toLowerCase().startsWith("en-in"));
+    const scored = enIN
+      .map((v) => ({
+        voice: v,
+        score: (/natural|neural|online/i.test(v.name) ? 3 : 0) + (/neerja|prabhat/i.test(v.name) ? 2 : 0),
+      }))
+      .sort((a, b) => b.score - a.score);
+    if (scored.length) return scored[0].voice;
+    const anyEnglish = voices.find((v) => v.lang?.toLowerCase().startsWith("en"));
+    return anyEnglish ?? voices[0] ?? null;
+  };
+
   const speak = (text: string, onEnd?: () => void) => {
     const sid = sessionRef.current;
     window.speechSynthesis.cancel();
     if (muted) { onEnd?.(); return; }
     const utt = new SpeechSynthesisUtterance(text);
-    utt.rate = 0.88;
-    utt.pitch = 1.05;
+    utt.rate = 0.98;
+    utt.pitch = 1.0;
     utt.lang = "en-IN";
+    const bestVoice = pickBestVoice();
+    if (bestVoice) utt.voice = bestVoice;
     // Ignore callbacks from cancelled/stale utterances
     utt.onend = () => { if (sessionRef.current === sid) onEnd?.(); };
     window.speechSynthesis.speak(utt);
@@ -714,10 +843,20 @@ function VoiceCoach() {
     }
   };
 
+  useEffect(() => {
+    if (initialScenario) botIntro(initialScenario);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const reset = () => {
     sessionRef.current++;              // invalidate all pending TTS/recognition handlers
     window.speechSynthesis.cancel();
     try { recogRef.current?.abort?.() ?? recogRef.current?.stop(); } catch { /* noop */ }
+    if (onExit) {
+      scenarioRef.current = null;
+      onExit();
+      return;
+    }
     scenarioRef.current = null;
     stepIdxRef.current = 0;
     stepPointsRef.current = [];
@@ -778,10 +917,12 @@ function VoiceCoach() {
         <p className="text-sm font-bold text-foreground">Choose a scenario to practise:</p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {VOICE_SCENARIOS.map((sc) => (
-            <button
+            <motion.button
               key={sc.id}
               onClick={() => { setScenario(sc); setStepIdx(0); setScore(0); setFinished(false); botIntro(sc); }}
-              className="flex flex-col gap-2 bg-card border-2 border-border hover:border-primary/40 rounded-2xl p-5 text-left transition-all hover:shadow-sm group"
+              whileHover={{ y: -3 }}
+              transition={{ duration: 0.2 }}
+              className="flex flex-col gap-2 bg-card border-2 border-border hover:border-primary/40 rounded-2xl p-5 text-left hover:shadow-lg group"
             >
               <div className="flex items-start justify-between gap-2">
                 <span className="text-sm font-bold text-foreground group-hover:text-primary transition-colors">{sc.title}</span>
@@ -794,7 +935,7 @@ function VoiceCoach() {
                 <span className="flex items-center gap-1"><Mic className="w-3 h-3" /> {sc.steps.length} steps</span>
                 <span>{sc.category}</span>
               </div>
-            </button>
+            </motion.button>
           ))}
         </div>
           <MyVoicePracticeHistory refreshKey={historyRefreshKey} />
@@ -843,61 +984,73 @@ function VoiceCoach() {
         </div>
       )}
 
-      {/* Customer message card */}
-      {!finished && (
-        <div className="bg-muted/60 border border-border rounded-2xl p-5 flex flex-col gap-2">
-          <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-            <User className="w-3.5 h-3.5" /> Customer says
-          </p>
-          <p className="text-base font-semibold text-foreground italic">"{currentStep.customerLine}"</p>
-          <p className="text-xs text-primary font-semibold mt-1">→ {currentStep.question}</p>
-        </div>
-      )}
+      {/* Customer message card -- animates in fresh with each new step, like a chat bubble */}
+      <AnimatePresence mode="wait">
+        {!finished && (
+          <motion.div
+            key={stepIdx}
+            initial={{ opacity: 0, y: 10, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.35, ease: "easeOut" }}
+            className="flex items-start gap-3"
+          >
+            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-muted-foreground/20 to-muted-foreground/10 flex items-center justify-center shrink-0 mt-0.5">
+              <User className="w-4 h-4 text-muted-foreground" />
+            </div>
+            <div className="bg-muted/60 border border-border rounded-2xl rounded-tl-sm p-5 flex flex-col gap-2 flex-1">
+              <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Customer</p>
+              <p className="text-base font-semibold text-foreground italic">"{currentStep.customerLine}"</p>
+              <p className="text-xs text-primary font-semibold mt-1">→ {currentStep.question}</p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {/* Mic control area */}
+      {/* Mic control area -- premium animated orb, ChatGPT/Gemini-style */}
       {!finished && (
-        <div className="flex flex-col items-center gap-4 py-6 bg-card border border-border rounded-2xl">
-          {/* State label */}
-          <p className="text-sm font-semibold text-muted-foreground">
-            {voiceState === "bot-speaking" && "🔊 Listen to the bot…"}
-            {voiceState === "listening" && "🎙️ Speak your answer now…"}
-            {voiceState === "processing" && "⏳ Evaluating your response…"}
-            {voiceState === "feedback" && (
-              feedback?.verdict === "correct" ? "✅ Correct!" :
-              feedback?.verdict === "partial" ? "🟡 Partially right" :
-              feedback?.verdict === "irrelevant" ? "⚠️ Off-topic answer" : "❌ Not quite"
-            )}
-            {voiceState === "idle" && "Press the mic to answer"}
-          </p>
+        <div className="flex flex-col items-center gap-5 py-8 bg-gradient-to-b from-card to-muted/20 border border-border rounded-2xl">
+          <AnimatePresence mode="wait">
+            <motion.p
+              key={voiceState + (feedback?.verdict ?? "")}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.2 }}
+              className="text-sm font-semibold text-muted-foreground"
+            >
+              {voiceState === "bot-speaking" && "🔊 Listen to the bot…"}
+              {voiceState === "listening" && "🎙️ Speak your answer now…"}
+              {voiceState === "processing" && "Evaluating your response…"}
+              {voiceState === "feedback" && (
+                feedback?.verdict === "correct" ? "✅ Correct!" :
+                feedback?.verdict === "partial" ? "🟡 Partially right" :
+                feedback?.verdict === "irrelevant" ? "⚠️ Off-topic answer" : "❌ Not quite"
+              )}
+              {voiceState === "idle" && "Press the mic to answer"}
+            </motion.p>
+          </AnimatePresence>
 
-          {/* Mic button */}
-          <button
+          <VoiceOrb
+            state={voiceState}
             onClick={voiceState === "listening" ? stopListening : voiceState === "idle" || voiceState === "feedback" ? startListening : undefined}
             disabled={voiceState === "bot-speaking" || voiceState === "processing"}
-            className={`relative w-20 h-20 rounded-full flex items-center justify-center transition-all duration-200 shadow-lg
-              ${voiceState === "listening" ? "bg-red-500 hover:bg-red-600 scale-110" : "bg-primary hover:bg-primary/90"}
-              ${voiceState === "bot-speaking" || voiceState === "processing" ? "opacity-40 cursor-not-allowed" : "cursor-pointer"}
-            `}
-          >
-            {/* Pulse ring when listening */}
-            {voiceState === "listening" && (
-              <>
-                <span className="absolute inset-0 rounded-full bg-red-400 animate-ping opacity-50" />
-                <span className="absolute inset-[-8px] rounded-full border-2 border-red-300 animate-pulse" />
-              </>
-            )}
-            {voiceState === "listening"
-              ? <MicOff className="w-8 h-8 text-white relative z-10" />
-              : <Mic className="w-8 h-8 text-white relative z-10" />
-            }
-          </button>
+          />
 
           {/* Real-time transcript */}
-          {(voiceState === "listening" || transcript) && (
-            <div className="w-full max-w-md bg-muted/60 border border-border rounded-xl px-4 py-3 text-sm text-foreground min-h-[48px] text-center italic">
-              {transcript || <span className="text-muted-foreground">Listening…</span>}
-            </div>
-          )}
+          <AnimatePresence>
+            {(voiceState === "listening" || transcript) && (
+              <motion.div
+                initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.25 }}
+                className="w-full max-w-md bg-muted/60 border border-border rounded-xl px-4 py-3 text-sm text-foreground min-h-[48px] text-center italic"
+              >
+                {transcript || <span className="text-muted-foreground">Listening…</span>}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {permDenied && (
             <p className="text-xs text-red-600 flex items-center gap-1.5">
@@ -922,7 +1075,12 @@ function VoiceCoach() {
           v === "correct" ? "text-green-800" :
           v === "partial" ? "text-amber-800" : "text-red-800";
         return (
-          <div className={`rounded-2xl p-5 border flex flex-col gap-3 ${box}`}>
+          <motion.div
+            initial={{ opacity: 0, y: 14, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.35, ease: "easeOut" }}
+            className={`rounded-2xl p-5 border flex flex-col gap-3 ${box}`}
+          >
             <p className={`text-sm font-bold ${headText}`}>{heading}</p>
 
             {feedback.correction && (
@@ -970,16 +1128,26 @@ function VoiceCoach() {
             >
               {stepIdx < totalSteps - 1 ? <><Play className="w-4 h-4" /> Next Step</> : <><CheckCircle2 className="w-4 h-4" /> Finish Scenario</>}
             </Button>
-          </div>
+          </motion.div>
         );
       })()}
 
       {/* Finished screen */}
       {finished && (
-        <div className="flex flex-col items-center gap-5 text-center py-8 bg-card border border-border rounded-2xl px-6">
-          <div className="w-16 h-16 rounded-full bg-green-100 flex items-center justify-center">
+        <motion.div
+          initial={{ opacity: 0, y: 16, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.4, ease: "easeOut" }}
+          className="flex flex-col items-center gap-5 text-center py-8 bg-card border border-border rounded-2xl px-6"
+        >
+          <motion.div
+            initial={{ scale: 0 }}
+            animate={{ scale: 1 }}
+            transition={{ type: "spring", stiffness: 260, damping: 14, delay: 0.15 }}
+            className="w-16 h-16 rounded-full bg-green-100 flex items-center justify-center"
+          >
             <CheckCircle2 className="w-8 h-8 text-green-600" />
-          </div>
+          </motion.div>
           <div>
             <h3 className="text-xl font-bold text-foreground">Scenario Complete!</h3>
             <p className="text-muted-foreground mt-1">
@@ -1004,8 +1172,115 @@ function VoiceCoach() {
               Save again
             </Button>
           )}
-        </div>
+        </motion.div>
       )}
+    </div>
+  );
+}
+
+// ─── Call by Category (free — reuses the real scripted scenario bank + the same
+// concept-based scoring engine, just entered by picking a stage of the order
+// lifecycle instead of a scenario title. No external AI service, no per-use cost.) ──
+
+const CALL_CATEGORIES: { value: string; label: string; desc: string }[] = [
+  { value: "Pre-Order", label: "Pre-Order", desc: "Order placement, payment, address issues" },
+  { value: "Pre-Delivery", label: "Pre-Delivery", desc: "Shipping, tracking, delivery delays" },
+  { value: "Post-Delivery", label: "Post-Delivery", desc: "Returns, refunds, damaged items" },
+  { value: "ED", label: "ED (Escalation Desk)", desc: "Complex escalated cases" },
+  { value: "Win-back", label: "Win-back", desc: "Lapsed or at-risk customer conversations" },
+];
+
+function scenariosForCategory(cat: string): VoiceScenario[] {
+  return VOICE_SCENARIOS.filter((sc) => sc.category.split(" / ")[0].trim() === cat);
+}
+
+function CallByCategory() {
+  const [picked, setPicked] = useState<VoiceScenario | null>(null);
+  const [pickKey, setPickKey] = useState(0);
+
+  function startForCategory(cat: string) {
+    const pool = scenariosForCategory(cat);
+    if (pool.length === 0) return;
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    setPicked(chosen);
+    setPickKey((k) => k + 1); // forces VoiceCoach to fully remount with fresh internal state
+  }
+
+  if (picked) {
+    // key=pickKey ensures a totally fresh VoiceCoach instance each time (no leftover state
+    // from a previous call in this category).
+    return <VoiceCoach key={pickKey} initialScenario={picked} onExit={() => setPicked(null)} />;
+  }
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="bg-gradient-to-br from-primary/5 to-primary/10 border border-primary/20 rounded-2xl p-5 flex items-start gap-4">
+        <div className="w-10 h-10 rounded-xl bg-primary/15 flex items-center justify-center shrink-0">
+          <Mic className="w-5 h-5 text-primary" />
+        </div>
+        <div>
+          <p className="font-bold text-foreground">Call by Category</p>
+          <p className="text-sm text-muted-foreground mt-0.5">
+            Pick a stage of the order lifecycle — a matching mock-call scenario starts right away. Same voice scoring as Scripted Practice, just organised by category instead of by name.
+          </p>
+          <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" />
+            Microphone required · Works on Chrome & Edge · Free, no external service
+          </p>
+        </div>
+      </div>
+
+      <p className="text-sm font-bold text-foreground">Choose what to practise:</p>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {CALL_CATEGORIES.map((cat) => {
+          const count = scenariosForCategory(cat.value).length;
+          const disabled = count === 0;
+          return (
+            <button
+              key={cat.value}
+              onClick={() => !disabled && startForCategory(cat.value)}
+              disabled={disabled}
+              data-testid={`call-category-${cat.value}`}
+              className={`flex flex-col gap-1.5 border-2 rounded-2xl p-5 text-left transition-all ${
+                disabled
+                  ? "bg-muted/40 border-border opacity-60 cursor-not-allowed"
+                  : "bg-card border-border hover:border-primary/40 hover:shadow-sm group cursor-pointer"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-sm font-bold transition-colors ${disabled ? "text-muted-foreground" : "text-foreground group-hover:text-primary"}`}>{cat.label}</span>
+                <Badge variant="outline" className="text-[10px] shrink-0">{count} scenario{count === 1 ? "" : "s"}</Badge>
+              </div>
+              <p className="text-xs text-muted-foreground leading-relaxed">{cat.desc}</p>
+              {disabled && <p className="text-[11px] text-amber-600 font-medium mt-1">No scenarios added yet for this category</p>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ─── Voice Coach hub: Call by Category (quick entry) + Scripted Practice (full list) ──
+function VoiceCoachHub() {
+  const [mode, setMode] = useState<"category" | "scripted">("category");
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex items-center gap-1 bg-muted/60 rounded-xl p-1 border border-border w-fit">
+        <button
+          onClick={() => setMode("category")}
+          className={`flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-semibold transition-all duration-150 ${mode === "category" ? "bg-card text-primary shadow-sm border border-border" : "text-muted-foreground hover:text-foreground"}`}
+        >
+          Call by Category
+        </button>
+        <button
+          onClick={() => setMode("scripted")}
+          className={`flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-semibold transition-all duration-150 ${mode === "scripted" ? "bg-card text-primary shadow-sm border border-border" : "text-muted-foreground hover:text-foreground"}`}
+        >
+          Browse All Scenarios
+        </button>
+      </div>
+      {mode === "category" ? <CallByCategory /> : <VoiceCoach />}
     </div>
   );
 }
@@ -1053,7 +1328,7 @@ export default function AiCoachPage() {
         <div className="flex flex-col gap-5">
           <TabBar active={activeTab} onChange={setActiveTab} />
           {activeTab === "practice" && <PracticeScenarios />}
-          {activeTab === "voice" && <VoiceCoach />}
+          {activeTab === "voice" && <VoiceCoachHub />}
         </div>
       )}
     </AppLayout>
