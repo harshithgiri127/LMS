@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { useListCourses, useGetMyProgress } from "@workspace/api-client-react";
 import useAuth from "@/hooks/use-auth";
-import { Play, CheckCircle2, Lock, X, Download, ChevronRight, ChevronDown, Check, Trophy, Bot, Sparkles, Send, User } from "lucide-react";
+import { Play, Pause, CheckCircle2, Lock, X, Download, ChevronRight, ChevronDown, Check, Trophy, Bot, Sparkles, Send, User, RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -1001,6 +1001,7 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
   const lastAllowedTime = useRef(0);
   const mainVideoRef = useRef<HTMLVideoElement>(null);
   const [playbackPercent, setPlaybackPercent] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(true);
   const resumeAfterTabReturn = useRef(false);
 
   // If the advisor switches away to another browser tab while the video is playing, reset it to
@@ -1240,7 +1241,10 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
                   }}
                   onTimeUpdate={(event) => {
                     if (!event.currentTarget.seeking) {
-                      lastAllowedTime.current = event.currentTarget.currentTime;
+                      // Track the furthest point ever reached, not just the most recent position --
+                      // rewinding to rewatch something should never erase credit for what's
+                      // already been watched further ahead.
+                      lastAllowedTime.current = Math.max(lastAllowedTime.current, event.currentTarget.currentTime);
                     }
                     const { currentTime, duration } = event.currentTarget;
                     if (duration && !Number.isNaN(duration)) {
@@ -1250,7 +1254,9 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
                   onSeeking={(event) => {
                     if (!requiresCompletion) return;
                     const player = event.currentTarget;
-                    if (Math.abs(player.currentTime - lastAllowedTime.current) > 0.25) {
+                    // Only block seeking FORWARD past the furthest point actually watched.
+                    // Seeking backward (to rewatch something) is always allowed.
+                    if (player.currentTime > lastAllowedTime.current + 0.25) {
                       player.currentTime = lastAllowedTime.current;
                     }
                   }}
@@ -1266,6 +1272,8 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
                       if (player.volume === 0) player.volume = 1;
                     }
                   }}
+                  onPlay={() => setIsPlaying(true)}
+                  onPause={() => setIsPlaying(false)}
                   className="w-full h-full"
                   onEnded={() => {
                     setVideoCompleted(true);
@@ -1294,6 +1302,36 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
                 </div>
               )}
             </div>
+
+            {playbackUrl && requiresCompletion && (
+              <div className="px-5 pt-3 flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const player = mainVideoRef.current;
+                    if (!player) return;
+                    if (player.paused) player.play(); else player.pause();
+                  }}
+                  className="w-9 h-9 rounded-full bg-slate-700 hover:bg-slate-800 text-white flex items-center justify-center shrink-0 transition-colors"
+                  data-testid="video-play-pause"
+                >
+                  {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const player = mainVideoRef.current;
+                    if (!player) return;
+                    player.currentTime = Math.max(0, player.currentTime - 10);
+                  }}
+                  className="h-9 px-3 rounded-full bg-muted hover:bg-muted/70 text-foreground text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors"
+                  data-testid="video-rewind-10"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> 10s
+                </button>
+                <p className="text-xs text-muted-foreground">You can pause and rewind, but not skip ahead.</p>
+              </div>
+            )}
 
             {playbackUrl && (
               <div className="px-5 pt-3 flex items-center gap-3">
@@ -1459,17 +1497,16 @@ const MOCK_VIDEOS_BASE: Omit<Video, "isLocked">[] = [
     duration: 2,
     isCompleted: false,
     category: "ED",
-    videoUrl: "http://localhost:8080/local-videos/Introduction to Escalation Desk.mp4",
     videoKey: "introduction_toEscalation_desk.mp4",
     quiz: ED_FUNDAMENTALS_QUIZ,
     quizMode: "replay-on-wrong",
     quizTitle: "Module 1 – ED Fundamentals | Knowledge Check",
     requiresCompletion: true,
   },
-  { id: 15, title: "Reviewing the Escalated Case", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Reviewing the Escalated Case.mp4", videoKey: "Reviewing_the_Escalated_Case.mp4", quiz: REVIEWING_ESCALATED_CASE_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Reviewing the Escalated Case | Knowledge Check", requiresCompletion: true },
-  { id: 16, title: "Non-Connect Handling", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Non-Connect Handling.mp4", videoKey: "Non_Connect_Handling.mp4", quiz: NON_CONNECT_HANDLING_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Non-Connect Handling | Knowledge Check", requiresCompletion: true },
-  { id: 17, title: "2nd Non-Connect & Refund Cases", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/2nd Non-Connect & Refund Cases.mp4", videoKey: "2nd_Non_Connect_Refund_Cases.mp4", quiz: SECOND_NON_CONNECT_REFUND_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "2nd Non-Connect & Refund Cases | Knowledge Check", requiresCompletion: true },
-  { id: 18, title: "Escalation Reasons", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Escalation Reasons.mp4", videoKey: "Escalation_Reasons.mp4", quiz: ESCALATION_REASONS_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Escalation Reasons | Knowledge Check", requiresCompletion: true },
+  { id: 15, title: "Reviewing the Escalated Case", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Reviewing_the_Escalated_Case.mp4", quiz: REVIEWING_ESCALATED_CASE_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Reviewing the Escalated Case | Knowledge Check", requiresCompletion: true },
+  { id: 16, title: "Non-Connect Handling", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Non_Connect_Handling.mp4", quiz: NON_CONNECT_HANDLING_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Non-Connect Handling | Knowledge Check", requiresCompletion: true },
+  { id: 17, title: "2nd Non-Connect & Refund Cases", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "2nd_Non_Connect_Refund_Cases.mp4", quiz: SECOND_NON_CONNECT_REFUND_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "2nd Non-Connect & Refund Cases | Knowledge Check", requiresCompletion: true },
+  { id: 18, title: "Escalation Reasons", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Escalation_Reasons.mp4", quiz: ESCALATION_REASONS_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Escalation Reasons | Knowledge Check", requiresCompletion: true },
   {
     id: 13,
     title: "Escalating to Internal Team",
@@ -1477,31 +1514,30 @@ const MOCK_VIDEOS_BASE: Omit<Video, "isLocked">[] = [
     duration: 15,
     isCompleted: false,
     category: "ED",
-    videoUrl: "http://localhost:8080/local-videos/Escalating to internal teams.mp4",
     videoKey: "Escalating_to_internal_team.mp4",
     quiz: INTERNAL_TEAM_QUIZ_POOL,
     quizMode: "replay-on-wrong",
     quizTitle: "Escalating to Internal Teams | Knowledge Check",
     requiresCompletion: true,
   },
-  { id: 27, title: "Points of Contact", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Points of Contact.mp4", videoKey: "Points_of_Contact.mp4", quiz: POINTS_OF_CONTACT_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Points of Contact | Knowledge Check", requiresCompletion: true },
-  { id: 28, title: "Tools & Their Uses", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Tools & Their Uses.mp4", videoKey: "Tools_Their_Uses.mp4", quiz: TOOLS_USES_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Tools & Their Uses | Knowledge Check", requiresCompletion: true },
-  { id: 29, title: "Order Refusal & Cancellation Scenarios", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Order Refusal & Cancellation Scenarios.mp4", videoKey: "Order_Refusal_Cancellation_Scenarios.mp4", quiz: ORDER_REFUSAL_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Order Refusal & Cancellation Scenarios | Knowledge Check", requiresCompletion: true },
-  { id: 30, title: "Warranty Related Issue", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Warranty Related Issue.mp4", videoKey: "Warranty_Related_Issue.mp4", quiz: WARRANTY_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Warranty Related Issue | Knowledge Check", requiresCompletion: true },
-  { id: 31, title: "DSPD Not Marked 5 Days", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/DSPD Not Marked 5 Days.mp4", videoKey: "DSPD_Not_Marked_5_Days.mp4", quiz: DSPD_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "DSPD Not Marked 5 Days | Knowledge Check", requiresCompletion: true },
-  { id: 32, title: "Reverse Pickup — Multiple Failed Attempts", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Reverse Pickup — Multiple Failed Attempts.mp4", videoKey: "Reverse_Pickup_Multiple_Failed_Attempts.mp4", quiz: REVERSE_PICKUP_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Reverse Pickup — Multiple Failed Attempts | Knowledge Check", requiresCompletion: true },
-  { id: 33, title: "PDWP Escalation Process", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/PDWP Escalation Process.mp4", videoKey: "PDWP_Escalation_Process.mp4", quiz: PDWP_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "PDWP Escalation Process | Knowledge Check", requiresCompletion: true },
-  { id: 34, title: "APUC Cases Handling", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/APUC Cases Handling.mp4", videoKey: "APUC_Cases_Handling.mp4", quiz: APUC_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "APUC Cases Handling | Knowledge Check", requiresCompletion: true },
-  { id: 35, title: "11+ Ageing Cases (PUC Not Marked) — Decision Rules", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/11+ Ageing Cases (PUC Not Marked) — Decision Rules.mp4", videoKey: "11_Ageing_Cases_PUC_Not_Marked_Decision_Rules.mp4", quiz: AGEING_DECISION_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "11+ Ageing Cases — Decision Rules | Knowledge Check", requiresCompletion: true },
-  { id: 36, title: "11+ Ageing Cases (PUC Not Marked) — Advisor Scripts", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/11+ Ageing Cases (PUC Not Marked) — Advisor Scripts.mp4", videoKey: "11_Ageing_Cases_PUC_Not_Marked_Advisor_Scripts.mp4", quiz: AGEING_SCRIPTS_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "11+ Ageing Cases — Advisor Scripts | Knowledge Check", requiresCompletion: true },
-  { id: 37, title: "RFV → NEFT Reversal — ED-Level Allowed Cases", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/RFV → NEFT Reversal — ED-Level Allowed Cases.mp4", videoKey: "RFV_to_NEFT_Reversal_ED_Level_Allowed_Cases.mp4", quiz: RFV_NEFT_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "RFV to NEFT Reversal | Knowledge Check", requiresCompletion: true },
-  { id: 38, title: "Effective Objection Handling at the ED", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Effective Objection Handling at the ED.mp4", videoKey: "Effective_Objection_Handling_at_the_ED.mp4", requiresCompletion: true },
-  { id: 39, title: "Saying “No” — and Opening the Call Right", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Saying “No” — and Opening the Call Right.mp4", videoKey: "Saying_No_and_Opening_the_Call_Right.mp4", requiresCompletion: true },
+  { id: 27, title: "Points of Contact", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Points_of_Contact.mp4", quiz: POINTS_OF_CONTACT_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Points of Contact | Knowledge Check", requiresCompletion: true },
+  { id: 28, title: "Tools & Their Uses", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Tools_Their_Uses.mp4", quiz: TOOLS_USES_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Tools & Their Uses | Knowledge Check", requiresCompletion: true },
+  { id: 29, title: "Order Refusal & Cancellation Scenarios", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Order_Refusal_Cancellation_Scenarios.mp4", quiz: ORDER_REFUSAL_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Order Refusal & Cancellation Scenarios | Knowledge Check", requiresCompletion: true },
+  { id: 30, title: "Warranty Related Issue", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Warranty_Related_Issue.mp4", quiz: WARRANTY_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Warranty Related Issue | Knowledge Check", requiresCompletion: true },
+  { id: 31, title: "DSPD Not Marked 5 Days", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "DSPD_Not_Marked_5_Days.mp4", quiz: DSPD_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "DSPD Not Marked 5 Days | Knowledge Check", requiresCompletion: true },
+  { id: 32, title: "Reverse Pickup — Multiple Failed Attempts", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Reverse_Pickup_Multiple_Failed_Attempts.mp4", quiz: REVERSE_PICKUP_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Reverse Pickup — Multiple Failed Attempts | Knowledge Check", requiresCompletion: true },
+  { id: 33, title: "PDWP Escalation Process", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "PDWP_Escalation_Process.mp4", quiz: PDWP_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "PDWP Escalation Process | Knowledge Check", requiresCompletion: true },
+  { id: 34, title: "APUC Cases Handling", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "APUC_Cases_Handling.mp4", quiz: APUC_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "APUC Cases Handling | Knowledge Check", requiresCompletion: true },
+  { id: 35, title: "11+ Ageing Cases (PUC Not Marked) — Decision Rules", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "11_Ageing_Cases_PUC_Not_Marked_Decision_Rules.mp4", quiz: AGEING_DECISION_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "11+ Ageing Cases — Decision Rules | Knowledge Check", requiresCompletion: true },
+  { id: 36, title: "11+ Ageing Cases (PUC Not Marked) — Advisor Scripts", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "11_Ageing_Cases_PUC_Not_Marked_Advisor_Scripts.mp4", quiz: AGEING_SCRIPTS_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "11+ Ageing Cases — Advisor Scripts | Knowledge Check", requiresCompletion: true },
+  { id: 37, title: "RFV → NEFT Reversal — ED-Level Allowed Cases", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "RFV_to_NEFT_Reversal_ED_Level_Allowed_Cases.mp4", quiz: RFV_NEFT_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "RFV to NEFT Reversal | Knowledge Check", requiresCompletion: true },
+  { id: 38, title: "Effective Objection Handling at the ED", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Effective_Objection_Handling_at_the_ED.mp4", requiresCompletion: true },
+  { id: 39, title: "Saying “No” — and Opening the Call Right", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Saying_No_and_Opening_the_Call_Right.mp4", requiresCompletion: true },
   { id: 40, title: "Power Statements — When to Use Them", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Power_Statements_When_to_Use_Them.mp4", requiresCompletion: true },
-  { id: 41, title: "EOD", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/EOD.mp4", videoKey: "EOD.mp4", quiz: EOD_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "EOD | Knowledge Check", requiresCompletion: true },
-  { id: 42, title: "Courier charge extra", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Courier Boy Extra Charge.mp4", videoKey: "Courier_Charge_Extra.mp4", quiz: COURIER_CHARGE_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Courier Charge Extra | Knowledge Check", requiresCompletion: true },
-  { id: 43, title: "Account Deletion Handling", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/Account Deletion Handling.mp4", videoKey: "Account_Deletion_Handling.mp4", quiz: ACCOUNT_DELETION_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Account Deletion Handling | Knowledge Check", requiresCompletion: true },
-  { id: 44, title: "RPI Denial – Script", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoUrl: "http://localhost:8080/local-videos/RPI Denial – Script.mp4", videoKey: "RPI_Denial_Script.mp4", requiresCompletion: true },
+  { id: 41, title: "EOD", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "EOD.mp4", quiz: EOD_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "EOD | Knowledge Check", requiresCompletion: true },
+  { id: 42, title: "Courier charge extra", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Courier_Charge_Extra.mp4", quiz: COURIER_CHARGE_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Courier Charge Extra | Knowledge Check", requiresCompletion: true },
+  { id: 43, title: "Account Deletion Handling", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Account_Deletion_Handling.mp4", quiz: ACCOUNT_DELETION_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Account Deletion Handling | Knowledge Check", requiresCompletion: true },
+  { id: 44, title: "RPI Denial – Script", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "RPI_Denial_Script.mp4", requiresCompletion: true },
   { id: 11, title: "Active Listening Techniques", courseName: "Soft Skills & Communication", duration: 22, isCompleted: false, category: "all" },
   { id: 12, title: "Empathy & Rapport Building", courseName: "Soft Skills & Communication", duration: 18, isCompleted: false, category: "all" },
 ];
