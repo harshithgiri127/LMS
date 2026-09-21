@@ -8,6 +8,12 @@ const REVIEWER_ROLES = ["trainer", "manager", "admin", "super_admin"];
 
 type TrainingStatus = "not_started" | "in_progress" | "completed" | "needs_revision";
 
+// The real ED video list lives as a hardcoded array in VideosPage.tsx (MOCK_VIDEOS_BASE), not
+// in the lessonsTable/coursesTable system, which is currently empty/unused for this content.
+// This is the best available approximation of "total watchable videos" until that's unified;
+// keep this in sync with the actual video count if it changes materially.
+const APPROX_TOTAL_VIDEOS = 24;
+
 export type AdvisorSummary = {
   id: number;
   employeeId: string;
@@ -39,6 +45,7 @@ export type AdvisorSummary = {
 type TollGateAttemptRow = {
   id: number;
   employee_id: number;
+  toll_gate: string;
   score: number | string;
   correct: number;
   total: number;
@@ -54,6 +61,14 @@ type VoiceAttemptRow = {
   score: number | string;
   total_steps: number;
   step_results: unknown;
+  completed_at: Date;
+};
+
+type VideoProgressRow = {
+  employee_id: number;
+  video_id: number;
+  video_title: string | null;
+  category: string | null;
   completed_at: Date;
 };
 
@@ -116,20 +131,35 @@ async function ensureAnalyticsTables(): Promise<void> {
       completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  // Real video-watching completions, reported by VideosPage.tsx as advisors actually finish
+  // videos. This replaces the unused lessonsTable/lessonProgressTable system for this purpose.
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS video_progress (
+      id SERIAL PRIMARY KEY,
+      employee_id INTEGER NOT NULL REFERENCES employees(id),
+      video_id INTEGER NOT NULL,
+      video_title TEXT,
+      category TEXT,
+      completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (employee_id, video_id)
+    )
+  `);
 }
 
 function determineStatus({
-  completedLessons,
-  totalLessons,
+  completedVideos,
   pkt,
   voiceCoach,
-}: Pick<AdvisorSummary, "pkt" | "voiceCoach"> & { completedLessons: number; totalLessons: number }): TrainingStatus {
-  const hasActivity = completedLessons > 0 || pkt.attempts > 0 || voiceCoach.attempts > 0;
+}: Pick<AdvisorSummary, "pkt" | "voiceCoach"> & { completedVideos: number }): TrainingStatus {
+  const hasActivity = completedVideos > 0 || pkt.attempts > 0 || voiceCoach.attempts > 0;
   if (!hasActivity) return "not_started";
   if (pkt.latestPassed === false || (voiceCoach.latestScorePercent !== null && voiceCoach.latestScorePercent < 60)) {
     return "needs_revision";
   }
-  if (totalLessons > 0 && completedLessons >= totalLessons && pkt.latestPassed === true) return "completed";
+  // "Completed" requires real evidence of both video engagement and a passed PKT attempt --
+  // not an exact match against a fixed lesson count, since that system isn't what's actually
+  // used for ED video content.
+  if (completedVideos >= APPROX_TOTAL_VIDEOS && pkt.latestPassed === true) return "completed";
   return "in_progress";
 }
 
@@ -157,7 +187,7 @@ function advisorScope(reviewer: Reviewer) {
 export async function getTeamOverview(reviewer: Reviewer): Promise<{ summary: DashboardSummary; advisors: AdvisorSummary[] }> {
   await ensureAnalyticsTables();
 
-  const [advisors, publishedLessons, progressRows, tollGateResult, voiceResult] = await Promise.all([
+  const [advisors, tollGateResult, voiceResult, videoProgressResult] = await Promise.all([
     db
       .select({
         id: employeesTable.id,
@@ -170,31 +200,10 @@ export async function getTeamOverview(reviewer: Reviewer): Promise<{ summary: Da
       .leftJoin(departmentsTable, eq(employeesTable.departmentId, departmentsTable.id))
       .where(advisorScope(reviewer))
       .orderBy(asc(employeesTable.name)),
-    db
-      .select({ id: lessonsTable.id, title: lessonsTable.title })
-      .from(lessonsTable)
-      .innerJoin(modulesTable, eq(lessonsTable.moduleId, modulesTable.id))
-      .innerJoin(coursesTable, eq(modulesTable.courseId, coursesTable.id))
-      .where(eq(coursesTable.isPublished, true)),
-    db
-      .select({
-        id: lessonProgressTable.id,
-        employeeId: lessonProgressTable.employeeId,
-        lessonId: lessonProgressTable.lessonId,
-        lessonTitle: lessonsTable.title,
-        status: lessonProgressTable.status,
-        progressPct: lessonProgressTable.progressPct,
-        updatedAt: lessonProgressTable.updatedAt,
-      })
-      .from(lessonProgressTable)
-      .innerJoin(lessonsTable, eq(lessonProgressTable.lessonId, lessonsTable.id))
-      .innerJoin(modulesTable, eq(lessonsTable.moduleId, modulesTable.id))
-      .innerJoin(coursesTable, eq(modulesTable.courseId, coursesTable.id))
-      .where(eq(coursesTable.isPublished, true)),
+    // No toll_gate filter -- every Toll Gate (CMN 1/2/3, ED, Win-back) counts, not just gate 1.
     db.execute(`
-      SELECT id, employee_id, score, correct, total, passed, submitted_at, answers
+      SELECT id, employee_id, toll_gate, score, correct, total, passed, submitted_at, answers
       FROM toll_gate_submissions
-      WHERE toll_gate = '1'
       ORDER BY submitted_at DESC
     `),
     db.execute(`
@@ -202,26 +211,18 @@ export async function getTeamOverview(reviewer: Reviewer): Promise<{ summary: Da
       FROM voice_practice_attempts
       ORDER BY completed_at DESC
     `),
+    db.execute(`
+      SELECT employee_id, video_id, video_title, category, completed_at
+      FROM video_progress
+      ORDER BY completed_at DESC
+    `),
   ]);
 
-  const latestProgressByLesson = new Map<string, typeof progressRows[number]>();
-  for (const row of progressRows) {
-    const key = `${row.employeeId}:${row.lessonId}`;
-    const existing = latestProgressByLesson.get(key);
-    if (
-      !existing ||
-      row.updatedAt > existing.updatedAt ||
-      (row.updatedAt.getTime() === existing.updatedAt.getTime() && row.id > existing.id)
-    ) {
-      latestProgressByLesson.set(key, row);
-    }
-  }
-
-  const progressByAdvisor = new Map<number, typeof progressRows>();
-  for (const row of latestProgressByLesson.values()) {
-    const current = progressByAdvisor.get(row.employeeId) ?? [];
+  const videosByAdvisor = new Map<number, VideoProgressRow[]>();
+  for (const row of videoProgressResult.rows as VideoProgressRow[]) {
+    const current = videosByAdvisor.get(row.employee_id) ?? [];
     current.push(row);
-    progressByAdvisor.set(row.employeeId, current);
+    videosByAdvisor.set(row.employee_id, current);
   }
 
   const pktByAdvisor = new Map<number, TollGateAttemptRow[]>();
@@ -239,11 +240,11 @@ export async function getTeamOverview(reviewer: Reviewer): Promise<{ summary: Da
   }
 
   const advisorSummaries = advisors.map<AdvisorSummary>((advisor) => {
-    const lessonRows = progressByAdvisor.get(advisor.id) ?? [];
-    const completed = lessonRows.filter((row) => row.status === "completed").length;
-    const latestLesson = [...lessonRows].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
+    const videoRows = videosByAdvisor.get(advisor.id) ?? [];
+    const completedVideos = videoRows.length;
+    const latestVideo = videoRows[0]; // already sorted DESC by completed_at
     const pktAttempts = pktByAdvisor.get(advisor.id) ?? [];
-    const latestPkt = pktAttempts[0];
+    const latestPkt = pktAttempts[0]; // already sorted DESC by submitted_at across all Toll Gates
     const voiceAttempts = voiceByAdvisor.get(advisor.id) ?? [];
     const latestVoice = voiceAttempts[0];
     const voiceScorePercent = latestVoice?.total_steps
@@ -268,18 +269,13 @@ export async function getTeamOverview(reviewer: Reviewer): Promise<{ summary: Da
       name: advisor.name,
       batchName: advisor.batchName,
       departmentName: advisor.departmentName ?? null,
-      trainingStatus: determineStatus({
-        completedLessons: completed,
-        totalLessons: publishedLessons.length,
-        pkt,
-        voiceCoach,
-      }),
+      trainingStatus: determineStatus({ completedVideos, pkt, voiceCoach }),
       videoProgress: {
-        completed,
-        total: publishedLessons.length,
-        percent: publishedLessons.length ? Math.min(100, Math.round((completed / publishedLessons.length) * 100)) : 0,
-        latestLesson: latestLesson?.lessonTitle ?? null,
-        updatedAt: latestLesson?.updatedAt ?? null,
+        completed: completedVideos,
+        total: APPROX_TOTAL_VIDEOS,
+        percent: Math.min(100, Math.round((completedVideos / APPROX_TOTAL_VIDEOS) * 100)),
+        latestLesson: latestVideo?.video_title ?? null,
+        updatedAt: latestVideo ? toDate(latestVideo.completed_at) : null,
       },
       pkt,
       voiceCoach,
@@ -322,83 +318,55 @@ export async function getAdvisorJourney(reviewer: Reviewer, advisorId: number) {
   const advisor = advisors.find((item) => item.id === advisorId);
   if (!advisor) return null;
 
-  const [lessons, pktResult, voiceResult] = await Promise.all([
-        db
-          .select({
-            id: lessonsTable.id,
-            progressId: lessonProgressTable.id,
-            title: lessonsTable.title,
-            moduleTitle: modulesTable.title,
-            status: lessonProgressTable.status,
-            progressPct: lessonProgressTable.progressPct,
-            updatedAt: lessonProgressTable.updatedAt,
-          })
-          .from(lessonsTable)
-          .innerJoin(modulesTable, eq(lessonsTable.moduleId, modulesTable.id))
-          .innerJoin(coursesTable, eq(modulesTable.courseId, coursesTable.id))
-          .leftJoin(
-            lessonProgressTable,
-            and(
-              eq(lessonProgressTable.lessonId, lessonsTable.id),
-              eq(lessonProgressTable.employeeId, advisorId),
-            ),
-          )
-          .where(eq(coursesTable.isPublished, true))
-          .orderBy(asc(modulesTable.order), asc(lessonsTable.order)),
-        db.execute(`
-          SELECT id, score, correct, total, passed, submitted_at, answers
-          FROM toll_gate_submissions
-          WHERE employee_id = ${advisorId} AND toll_gate = '1'
-          ORDER BY submitted_at DESC
-        `),
-        db.execute(`
-          SELECT id, scenario_title, score, total_steps, step_results, completed_at
-          FROM voice_practice_attempts
-          WHERE employee_id = ${advisorId}
-          ORDER BY completed_at DESC
-        `),
-      ]);
+  const [videoRows, pktResult, voiceResult] = await Promise.all([
+    db.execute(`
+      SELECT video_id, video_title, category, completed_at
+      FROM video_progress
+      WHERE employee_id = ${advisorId}
+      ORDER BY completed_at DESC
+    `),
+    // No toll_gate filter here either -- every Toll Gate this advisor has attempted shows up.
+    db.execute(`
+      SELECT id, toll_gate, score, correct, total, passed, submitted_at, answers
+      FROM toll_gate_submissions
+      WHERE employee_id = ${advisorId}
+      ORDER BY submitted_at DESC
+    `),
+    db.execute(`
+      SELECT id, scenario_title, score, total_steps, step_results, completed_at
+      FROM voice_practice_attempts
+      WHERE employee_id = ${advisorId}
+      ORDER BY completed_at DESC
+    `),
+  ]);
 
-      const latestLessons = new Map<number, typeof lessons[number]>();
-      for (const lesson of lessons) {
-        const existing = latestLessons.get(lesson.id);
-        if (
-          !existing ||
-          (lesson.updatedAt && (
-            !existing.updatedAt ||
-            lesson.updatedAt > existing.updatedAt ||
-            (lesson.updatedAt.getTime() === existing.updatedAt.getTime() &&
-              (lesson.progressId ?? -1) > (existing.progressId ?? -1))
-          ))
-        ) {
-          latestLessons.set(lesson.id, lesson);
-        }
-      }
-      const advisorLessons = [...latestLessons.values()].map(({ progressId: _progressId, ...lesson }) => ({
-        ...lesson,
-        status: lesson.status ?? "not_started",
-        progressPct: lesson.progressPct ?? 0,
-        updatedAt: lesson.updatedAt ?? null,
-      }));
-      const pktAttempts = (pktResult.rows as Omit<TollGateAttemptRow, "employee_id">[]).map((attempt) => ({
-        id: attempt.id,
-        score: Number(attempt.score),
-        correct: Number(attempt.correct),
-        total: Number(attempt.total),
-        passed: attempt.passed,
-        submittedAt: attempt.submitted_at,
-        answers: parseJson(attempt.answers),
-      }));
-      const voiceAttempts = (voiceResult.rows as Omit<VoiceAttemptRow, "employee_id">[]).map((attempt) => ({
-        id: attempt.id,
-        scenarioTitle: attempt.scenario_title,
-        score: Number(attempt.score),
-        totalSteps: Number(attempt.total_steps),
-        completedAt: attempt.completed_at,
-        stepResults: parseJson(attempt.step_results),
-      }));
+  const advisorVideos = (videoRows.rows as any[]).map((v) => ({
+    videoId: v.video_id,
+    title: v.video_title,
+    category: v.category,
+    completedAt: toDate(v.completed_at),
+  }));
 
-      return { advisor, lessons: advisorLessons, pktAttempts, voiceAttempts };
+  const pktAttempts = (pktResult.rows as any[]).map((attempt) => ({
+    id: attempt.id,
+    tollGate: attempt.toll_gate,
+    score: Number(attempt.score),
+    correct: Number(attempt.correct),
+    total: Number(attempt.total),
+    passed: attempt.passed,
+    submittedAt: attempt.submitted_at,
+    answers: parseJson(attempt.answers),
+  }));
+  const voiceAttempts = (voiceResult.rows as Omit<VoiceAttemptRow, "employee_id">[]).map((attempt) => ({
+    id: attempt.id,
+    scenarioTitle: attempt.scenario_title,
+    score: Number(attempt.score),
+    totalSteps: Number(attempt.total_steps),
+    completedAt: attempt.completed_at,
+    stepResults: parseJson(attempt.step_results),
+  }));
+
+  return { advisor, videos: advisorVideos, pktAttempts, voiceAttempts };
 }
 
 router.get(

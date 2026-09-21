@@ -13,6 +13,9 @@ import AchievementsPage from "@/pages/AchievementsPage";
 import CertificationsPage from "@/pages/CertificationsPage";
 import NotificationsPage from "@/pages/NotificationsPage";
 import AiCoachPage from "@/pages/AiCoachPage";
+import AiCoachLandingPage from "@/pages/AiCoachLandingPage";
+import ArcadeGamePage from "@/pages/ArcadeGamePage";
+import EDBotPage from "@/pages/EDBotPage";
 import ProfilePage from "@/pages/ProfilePage";
 import VoicePracticeResultsPage from "@/components/voice-practice-results";
 import TrainerDashboardPage from "@/pages/TrainerDashboardPage";
@@ -54,7 +57,12 @@ function Router() {
       <Route path="/achievements"><ProtectedRoute component={AchievementsPage} /></Route>
       <Route path="/certifications"><ProtectedRoute component={CertificationsPage} /></Route>
       <Route path="/notifications"><ProtectedRoute component={NotificationsPage} /></Route>
-      <Route path="/ai-coach"><ProtectedRoute component={AiCoachPage} /></Route>
+      {/* Voice Coach temporarily locked -- /ai-coach now shows the Saarthi external-tool link
+          plus a "coming soon" card for Voice Coach. Restore AiCoachPage on this route later
+          to bring Voice Coach itself back. */}
+      <Route path="/ai-coach"><ProtectedRoute component={AiCoachLandingPage} /></Route>
+      <Route path="/arcade"><ProtectedRoute component={ArcadeGamePage} /></Route>
+      <Route path="/ed-bot"><ProtectedRoute component={EDBotPage} /></Route>
       <Route path="/voice-practice-results"><ProtectedRoute component={VoicePracticeResultsPage} /></Route>
       <Route path="/trainer-dashboard"><ProtectedRoute component={TrainerDashboardPage} /></Route>
       <Route path="/admin-progress"><ProtectedRoute component={AdminProgressPage} /></Route>

@@ -7,11 +7,23 @@ import { logger } from "../lib/logger";
 
 const router = Router();
 
+// Formats a Date as a local YYYY-MM-DD string WITHOUT going through UTC conversion. Using
+// `.toISOString()` after zeroing local hours is a classic bug for any timezone ahead of UTC
+// (like IST, UTC+5:30): local midnight becomes 6:30pm the *previous* UTC day, silently shifting
+// every computed date back by one -- which is exactly what was causing the streak to read 0
+// even when consecutive days were genuinely checked in. This helper stays in local time throughout.
+function toLocalDateStr(d: Date): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 // Record today's attendance and return streak + batch info
 router.post("/attendance/checkin", requireAuth, async (req: AuthRequest, res) => {
   try {
     const employeeId = req.employee!.id;
-    const today = new Date().toISOString().split("T")[0];
+    const today = toLocalDateStr(new Date());
 
     await db
       .insert(attendanceTable)
@@ -46,7 +58,7 @@ router.get("/attendance/streak", requireAuth, async (req: AuthRequest, res) => {
     for (let i = 0; i < dates.length; i++) {
       const expected = new Date(today);
       expected.setDate(today.getDate() - i);
-      const expectedStr = expected.toISOString().split("T")[0];
+      const expectedStr = toLocalDateStr(expected);
       if (dates[i] === expectedStr) {
         streak++;
       } else {
@@ -59,7 +71,7 @@ router.get("/attendance/streak", requireAuth, async (req: AuthRequest, res) => {
     for (let i = 6; i >= 0; i--) {
       const d = new Date(today);
       d.setDate(today.getDate() - i);
-      const dStr = d.toISOString().split("T")[0];
+      const dStr = toLocalDateStr(d);
       lastSeven.push({
         date: dStr,
         label: ["S", "M", "T", "W", "T", "F", "S"][d.getDay()],
@@ -90,16 +102,12 @@ router.get("/attendance/batch", requireAuth, async (req: AuthRequest, res) => {
     const batchStart = emp?.joiningDate ? new Date(emp.joiningDate) : new Date(today.getTime() - 29 * 86400000);
     batchStart.setHours(0, 0, 0, 0);
 
-    // Count business days between batchStart and today
-    let totalDays = 0;
-    let d = new Date(batchStart);
-    while (d <= today) {
-      const dow = d.getDay();
-      if (dow !== 0 && dow !== 6) totalDays++;
-      d.setDate(d.getDate() + 1);
-    }
+    // Count ALL calendar days between batchStart and today -- must match how daysPresent is
+    // counted below (every check-in, weekends included), or the percentage can exceed 100%
+    // whenever an advisor checks in on a weekend.
+    const totalDays = Math.max(1, Math.round((today.getTime() - batchStart.getTime()) / 86400000) + 1);
 
-    const batchStartStr = batchStart.toISOString().split("T")[0];
+    const batchStartStr = toLocalDateStr(batchStart);
     const [result] = await db
       .select({ count: sql<number>`count(*)` })
       .from(attendanceTable)
@@ -111,7 +119,8 @@ router.get("/attendance/batch", requireAuth, async (req: AuthRequest, res) => {
       );
 
     const daysPresent = Number(result?.count ?? 0);
-    const percentage = totalDays > 0 ? Math.round((daysPresent / totalDays) * 100) : 0;
+    // Defensive cap -- percentage should never exceed 100 regardless of edge cases.
+    const percentage = totalDays > 0 ? Math.min(100, Math.round((daysPresent / totalDays) * 100)) : 0;
 
     res.json({
       percentage,

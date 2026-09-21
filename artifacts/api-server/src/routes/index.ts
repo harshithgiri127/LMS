@@ -16,6 +16,11 @@ import tollGateRouter from "./toll-gate";
 import voicePracticeRouter from "./voice-practice";
 import trainerDashboardRouter from "./trainer-dashboard";
 import adminProgressRouter from "./admin-progress";
+import liveSessionRouter from "./live-session";
+import arcadeGameRouter from "./arcade-game";
+import edBotRouter from "./ed-bot";
+import videoProgressRouter from "./video-progress";
+import batchManagementRouter from "./batch-management";
 
 const router: IRouter = Router();
 
@@ -36,5 +41,10 @@ router.use(tollGateRouter);
 router.use(voicePracticeRouter);
 router.use(trainerDashboardRouter);
 router.use(adminProgressRouter);
+router.use(liveSessionRouter);
+router.use(arcadeGameRouter);
+router.use(edBotRouter);
+router.use(videoProgressRouter);
+router.use(batchManagementRouter);
 
 export default router;
