@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { useListCourses, useGetMyProgress } from "@workspace/api-client-react";
 import useAuth from "@/hooks/use-auth";
+import { getWinbackQuizPool, WINBACK_QUIZ_QUESTION_COUNT } from "@/lib/winback-quizzes";
 import { Play, Pause, CheckCircle2, Lock, X, Download, ChevronRight, ChevronDown, Check, Trophy, Bot, Sparkles, Send, User, RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -38,11 +39,24 @@ interface Video {
   quiz?: QuizQuestion[];
   requiresCompletion?: boolean;
   quizMode?: "replay-on-wrong";
+  quizCount?: number;
   quizTitle?: string;
   // Optional real-world "Case Scenario" video, uploaded separately from the main video.
   // Plays as a continuation step inside the same player after the main video (and quiz, if
   // any) finishes -- never as its own separate entry in the video list.
   caseScenarioVideoKey?: string;
+  // Win-back videos are grouped under a subject heading (e.g. "Snapdeal App Navigation & Features").
+  subject?: string;
+  // Listed in the right place but no file uploaded yet: shown as "Coming soon", never blocks the
+  // videos after it. Remove this flag once the video is in S3.
+  comingSoon?: boolean;
+}
+
+// What the signed-in person is allowed to see, straight from the server (see /api/video-access/me).
+interface VideoAccess {
+  unrestricted: boolean; // trainers / admins: everything open
+  allowedCategories: string[]; // sections the advisor's batch has been given
+  completedVideoIds: number[]; // server-side completion record
 }
 
 interface QuizQuestion {
@@ -978,7 +992,7 @@ function EDFundamentalsQuiz({
 }
 
 // --- Video Player Modal ---
-function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClose: () => void; onComplete?: () => void }) {
+function VideoPlayerModal({ video, onClose, onComplete, freePlayback = false }: { video: Video; onClose: () => void; onComplete?: () => void; freePlayback?: boolean }) {
   const [quizStarted, setQuizStarted] = useState(false);
   const [videoCompleted, setVideoCompleted] = useState(false);
   const [quizQuestions] = useState(() => shuffleArray(video.quiz ?? []));
@@ -990,11 +1004,11 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
   // from the full pool fresh every time the quiz starts -- including every retry after a wrong
   // answer -- so no two attempts, by anyone, are ever the same.
   const [edQuizQuestions, setEdQuizQuestions] = useState<QuizQuestion[]>(() =>
-    video.quizMode === "replay-on-wrong" ? pickRandomQuizSet(video.quiz ?? [], 8) : [],
+    video.quizMode === "replay-on-wrong" ? pickRandomQuizSet(video.quiz ?? [], video.quizCount ?? 8) : [],
   );
   useEffect(() => {
     if (quizStarted && video.quizMode === "replay-on-wrong") {
-      setEdQuizQuestions(pickRandomQuizSet(video.quiz ?? [], 8));
+      setEdQuizQuestions(pickRandomQuizSet(video.quiz ?? [], video.quizCount ?? 8));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quizStarted]);
@@ -1009,6 +1023,7 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
   // tab always means genuinely rewatching from the start, not just a paused video waiting there.
   useEffect(() => {
     const handleVisibilityChange = () => {
+      if (freePlayback) return;
       const player = mainVideoRef.current;
       if (!player || player.ended) return;
       if (document.hidden) {
@@ -1028,8 +1043,9 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
   }, []);
-  const requiresCompletion = video.requiresCompletion === true;
-  const canClose = !requiresCompletion || (videoCompleted && !video.quizMode && caseScenarioPhase !== "intro" && caseScenarioPhase !== "playing");
+  // Trainers/admins (freePlayback) can seek, skip, change speed and close any time; advisors cannot.
+  const requiresCompletion = video.requiresCompletion === true && !freePlayback;
+  const [playbackSpeed, setPlaybackSpeed] = useState(1);
 
   // Resolve the actual playback source. A direct `videoUrl` (e.g. a local/static
   // file) is used as-is; otherwise we exchange the S3 object `videoKey` for a
@@ -1109,6 +1125,7 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
   const [caseScenarioUrl, setCaseScenarioUrl] = useState<string | null>(null);
   const [caseScenarioLoading, setCaseScenarioLoading] = useState(false);
   const [caseScenarioError, setCaseScenarioError] = useState<string | null>(null);
+  const canClose = !requiresCompletion || (videoCompleted && !video.quizMode && caseScenarioPhase !== "intro" && caseScenarioPhase !== "playing");
 
   // Called wherever the flow previously just closed/completed -- inserts the Case Scenario
   // step first if this video has one and it hasn't played yet, otherwise completes as before.
@@ -1236,7 +1253,7 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
                   disablePictureInPicture
                   onContextMenu={(event) => event.preventDefault()}
                   onLoadedMetadata={(event) => {
-                    event.currentTarget.playbackRate = 1;
+                    event.currentTarget.playbackRate = freePlayback ? playbackSpeed : 1;
                     lastAllowedTime.current = 0;
                   }}
                   onTimeUpdate={(event) => {
@@ -1277,7 +1294,7 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
                   className="w-full h-full"
                   onEnded={() => {
                     setVideoCompleted(true);
-                    if (video.quiz) {
+                    if (video.quiz && !freePlayback) {
                       setQuizStarted(true);
                     } else {
                       advanceAfterMainContent();
@@ -1363,6 +1380,25 @@ function VideoPlayerModal({ video, onClose, onComplete }: { video: Video; onClos
                 </Button>
               )}
             </div>
+            {freePlayback && playbackUrl && (
+              <div className="px-5 pt-3 flex items-center gap-2 flex-wrap" data-testid="video-speed-controls">
+                <span className="text-xs font-semibold text-muted-foreground mr-1">Speed</span>
+                {[1, 1.25, 1.5, 1.7, 2].map((rate) => (
+                  <button
+                    key={rate}
+                    type="button"
+                    onClick={() => {
+                      setPlaybackSpeed(rate);
+                      if (mainVideoRef.current) mainVideoRef.current.playbackRate = rate;
+                    }}
+                    className={`h-8 px-3 rounded-full text-xs font-bold transition-colors ${playbackSpeed === rate ? "bg-primary text-white" : "bg-muted hover:bg-muted/70 text-foreground"}`}
+                    data-testid={`video-speed-${rate}`}
+                  >
+                    {rate}x
+                  </button>
+                ))}
+              </div>
+            )}
             {requiresCompletion && !videoCompleted && (
               <p className="px-5 pb-4 text-xs text-muted-foreground">
                 Watch from start to finish with sound on. Skipping, seeking, playback speed, and mute are disabled.
@@ -1461,6 +1497,11 @@ function VideoCard({ video, onPlay }: { video: Video; onPlay: (v: Video) => void
       </div>
       <div className="p-4 flex flex-col gap-1.5">
         <h3 className="text-sm font-bold text-foreground leading-snug line-clamp-2">{video.title}</h3>
+        {video.comingSoon ? (
+          <p className="text-[11px] font-medium text-muted-foreground">Coming soon</p>
+        ) : video.isLocked ? (
+          <p className="text-[11px] font-medium text-muted-foreground">Complete the previous video to unlock</p>
+        ) : null}
       </div>
     </div>
   );
@@ -1538,33 +1579,33 @@ const MOCK_VIDEOS_BASE: Omit<Video, "isLocked">[] = [
   { id: 42, title: "Courier charge extra", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Courier_Charge_Extra.mp4", quiz: COURIER_CHARGE_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Courier Charge Extra | Knowledge Check", requiresCompletion: true },
   { id: 43, title: "Account Deletion Handling", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "Account_Deletion_Handling.mp4", quiz: ACCOUNT_DELETION_QUIZ_POOL, quizMode: "replay-on-wrong", quizTitle: "Account Deletion Handling | Knowledge Check", requiresCompletion: true },
   { id: 44, title: "RPI Denial – Script", courseName: "Escalation & Quality", duration: 10, isCompleted: false, category: "ED", videoKey: "RPI_Denial_Script.mp4", requiresCompletion: true },
-  { id: 101, title: "Introduction of Winback & Training Module", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Introduction_of_Winback_and_Training_Module.mp4", requiresCompletion: true },
-  { id: 102, title: "Why Winback Matters", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Why_Winback_Matters.mp4", requiresCompletion: true },
-  { id: 103, title: "Objective from this Training", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Objective_from_this_Training.mp4", requiresCompletion: true },
-  { id: 104, title: "Winback Advisor Role Clarity + Mindset Shift", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Winback_Advisor_Role_Clarity_Mindset_Shift.mp4", requiresCompletion: true },
-  { id: 105, title: "Why Customers Leave", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Why_Customers_Leave.mp4", requiresCompletion: true },
-  { id: 106, title: "Types of Customers You Will Get in Winback", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Types_of_Customers_in_Winback.mp4", requiresCompletion: true },
-  { id: 107, title: "Snapdeal", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Snapdeal.mp4", requiresCompletion: true },
-  { id: 108, title: "Marketplace Flow", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Marketplace_Flow.mp4", requiresCompletion: true },
-  { id: 109, title: "Common Reasons – No Issue Construct", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Common_Reasons_No_Issue_Construct.mp4", requiresCompletion: true },
-  { id: 110, title: "When to Apologise & Take Feedback", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "When_to_Apologise_and_Take_Feedback.mp4", requiresCompletion: true },
-  { id: 111, title: "How to Download, Sign Up / Login", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "How_to_Download_Sign_Up_Login.mp4", requiresCompletion: true },
-  { id: 112, title: "Snapdeal App Walkthrough", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Snapdeal_App_Walkthrough.mp4", requiresCompletion: true },
-  { id: 113, title: "How to Return / Replace and Check the Refund Status", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "How_to_Return_Replace_and_Check_Refund_Status.mp4", requiresCompletion: true },
-  { id: 114, title: "Sales & Offers Nudges", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Sales_and_Offers_Nudges.mp4", requiresCompletion: true },
-  { id: 115, title: "Open vs. Closed Ended Questions, When to Stop Probing", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Open_vs_Closed_Questions_When_to_Stop_Probing.mp4", requiresCompletion: true },
-  { id: 116, title: "Kapture CRM — Introduction, Customer Profile Page, Order Sidebar, Create Query/Complaint Action, Info Tab (Documenting Cases – Folders, Feedback, Sentiment Reason)", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Kapture_CRM.mp4", requiresCompletion: true },
-  { id: 117, title: "6-Step Call Flow", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "6_Step_Call_Flow.mp4", requiresCompletion: true },
-  { id: 118, title: "When to Escalate", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "When_to_Escalate.mp4", requiresCompletion: true },
-  { id: 119, title: "Escalation Transfer Process", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Escalation_Transfer_Process.mp4", requiresCompletion: true },
-  { id: 120, title: "Bucket-wise Call Scenario Rebuttals", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Bucketwise_Call_Scenario_Rebuttals.mp4", requiresCompletion: true },
-  { id: 121, title: "Soft Skill Essentials 1", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Soft_Skill_Essentials_1.mp4", requiresCompletion: true },
-  { id: 122, title: "Soft Skill Essentials 1.2 & 1.3", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Soft_Skill_Essentials_1_2_and_1_3.mp4", requiresCompletion: true },
-  { id: 123, title: "Soft Skill Essentials 1.4", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Soft_Skill_Essentials_1_4.mp4", requiresCompletion: true },
-  { id: 124, title: "Soft Skill Essentials 1.5", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Soft_Skill_Essentials_1_5.mp4", requiresCompletion: true },
-  { id: 125, title: "Do's & Don'ts Scripts", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Dos_and_Donts_Scripts.mp4", requiresCompletion: true },
-  { id: 126, title: "“Ready to Place Order” Call Outcome & Call Me Now Button", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Ready_to_Place_Order_Call_Outcome_and_Call_Me_Now.mp4", requiresCompletion: true },
-  { id: 127, title: "Soft Skill Essentials (Skill 5 & Ending)", courseName: "Win-back Training", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Soft_Skill_Essentials_Skill_5_and_Ending.mp4", requiresCompletion: true },
+  { id: 101, title: "Introduction of Winback & Training module", courseName: "Win-back Training", subject: "What is Winback", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Introduction_of_Winback_and_Training_Module.mp4", requiresCompletion: true },
+  { id: 102, title: "Why Winback Matters", courseName: "Win-back Training", subject: "What is Winback", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Why_Winback_Matters.mp4", requiresCompletion: true },
+  { id: 103, title: "Objective from this Training", courseName: "Win-back Training", subject: "What is Winback", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Objective_from_this_Training.mp4", requiresCompletion: true },
+  { id: 104, title: "Winback Advisor Role clarity + Mindset Shift", courseName: "Win-back Training", subject: "Winback From the Advisor's Perspective", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Winback_Advisor_Role_Clarity_Mindset_Shift.mp4", requiresCompletion: true },
+  { id: 105, title: "Why Customers Leave", courseName: "Win-back Training", subject: "Winback Customers", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Why_Customers_Leave.mp4", requiresCompletion: true },
+  { id: 106, title: "Types of Customers will get in Winback", courseName: "Win-back Training", subject: "Winback Customers", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Types_of_Customers_in_Winback.mp4", requiresCompletion: true },
+  { id: 107, title: "Snapdeal", courseName: "Win-back Training", subject: "Snapdeal Introduction", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Snapdeal.mp4", requiresCompletion: true },
+  { id: 111, title: "How to download, Sign Up / Login", courseName: "Win-back Training", subject: "Snapdeal App Navigation & Features", duration: 10, isCompleted: false, category: "Win-back", videoKey: "How_to_Download_Sign_Up_Login.mp4", requiresCompletion: true },
+  { id: 112, title: "Snapdeal app walkthrough", courseName: "Win-back Training", subject: "Snapdeal App Navigation & Features", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Snapdeal_App_Walkthrough.mp4", requiresCompletion: true },
+  { id: 113, title: "How to return / replace and check the refund status", courseName: "Win-back Training", subject: "Snapdeal App Navigation & Features", duration: 10, isCompleted: false, category: "Win-back", videoKey: "How_to_Return_Replace_and_Check_Refund_Status.mp4", requiresCompletion: true },
+  { id: 114, title: "Sales & offers Nudges", courseName: "Win-back Training", subject: "Snapdeal App Navigation & Features", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Sales_and_Offers_Nudges.mp4", requiresCompletion: true },
+  { id: 108, title: "Marketplace flow", courseName: "Win-back Training", subject: "How Does a Winback Advisor Fit In", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Marketplace_Flow.mp4", requiresCompletion: true },
+  { id: 110, title: "Call directions + Bad Exp covered", courseName: "Win-back Training", subject: "Winback Call Directions", duration: 10, isCompleted: false, category: "Win-back", videoKey: "When_to_Apologise_and_Take_Feedback.mp4", requiresCompletion: true },
+  { id: 109, title: "Common reasons - No Issue construct", courseName: "Win-back Training", subject: "Winback Call Directions", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Common_Reasons_No_Issue_Construct.mp4", requiresCompletion: true },
+  { id: 118, title: "When to Escalate", courseName: "Win-back Training", subject: "Winback Call Directions", duration: 10, isCompleted: false, category: "Win-back", videoKey: "When_to_Escalate.mp4", requiresCompletion: true },
+  { id: 119, title: "Escalation transfer process", courseName: "Win-back Training", subject: "Winback Call Directions", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Escalation_Transfer_Process.mp4", requiresCompletion: true },
+  { id: 127, title: "6 step Call Flow", courseName: "Win-back Training", subject: "Call Flow", duration: 10, isCompleted: false, category: "Win-back", videoKey: "6_Step_Call_Flow_Overview.mp4", comingSoon: true, requiresCompletion: true },
+  { id: 115, title: "Open vs. closed ended question, when to stop probing", courseName: "Win-back Training", subject: "Call Flow", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Open_vs_Closed_Questions_When_to_Stop_Probing.mp4", requiresCompletion: true },
+  { id: 117, title: "6 step Call Flow with example", courseName: "Win-back Training", subject: "Call Flow", duration: 10, isCompleted: false, category: "Win-back", videoKey: "6_Step_Call_Flow.mp4", requiresCompletion: true },
+  { id: 120, title: "Bucket wise Call Scenario rebuttals", courseName: "Win-back Training", subject: "Scenario-wise What to Say", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Bucketwise_Call_Scenario_Rebuttals.mp4", requiresCompletion: true },
+  { id: 116, title: "Kapture CRM — Introduction, Customer profile page, Order sidebar, \"Create Query/Complaint\" action, Info tab (Documenting cases - Folders, Feedback, sentiment reason)", courseName: "Win-back Training", subject: "CRM Documentation", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Kapture_CRM.mp4", requiresCompletion: true },
+  { id: 128, title: "“Ready to Place Order” Call Outcome & Call Me Now Button", courseName: "Win-back Training", subject: "CRM Documentation", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Ready_to_Place_Order_Call_Outcome_and_Call_Me_Now.mp4", comingSoon: true, requiresCompletion: true },
+  { id: 125, title: "Do & Don't Scripts", courseName: "Win-back Training", subject: "Common Do's", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Dos_and_Donts_Scripts.mp4", requiresCompletion: true },
+  { id: 121, title: "Soft skill essentials 1", courseName: "Win-back Training", subject: "Soft Skills", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Soft_Skill_Essentials_1.mp4", requiresCompletion: true },
+  { id: 122, title: "Soft skill essentials 1.2 & 1.3", courseName: "Win-back Training", subject: "Soft Skills", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Soft_Skill_Essentials_1_2_and_1_3.mp4", requiresCompletion: true },
+  { id: 123, title: "Soft skill essentials 1.4", courseName: "Win-back Training", subject: "Soft Skills", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Soft_Skill_Essentials_1_4.mp4", requiresCompletion: true },
+  { id: 124, title: "Soft skill essentials skill 5 and ending", courseName: "Win-back Training", subject: "Soft Skills", duration: 10, isCompleted: false, category: "Win-back", videoKey: "Soft_Skill_Essentials_Skill_5_and_Ending.mp4", requiresCompletion: true },
   { id: 11, title: "Active Listening Techniques", courseName: "Soft Skills & Communication", duration: 22, isCompleted: false, category: "all" },
   { id: 12, title: "Empathy & Rapport Building", courseName: "Soft Skills & Communication", duration: 18, isCompleted: false, category: "all" },
 ];
@@ -1593,6 +1634,21 @@ function saveCompletedIds(ids: Set<number>, employeeId?: string | null) {
   } catch { /* ignore */ }
 }
 
+// Win-back videos get a 5-question knowledge check after the video. A wrong answer replays the
+// video; the next video unlocks only after all 5 are right. Questions live in lib/winback-quizzes.ts.
+function withWinbackQuiz(v: Omit<Video, "isLocked">): Omit<Video, "isLocked"> {
+  if (v.category !== "Win-back" || v.quiz || v.comingSoon) return v;
+  const pool = getWinbackQuizPool(v.id);
+  if (!pool || pool.length === 0) return v;
+  return {
+    ...v,
+    quiz: pool,
+    quizMode: "replay-on-wrong",
+    quizCount: WINBACK_QUIZ_QUESTION_COUNT,
+    quizTitle: `${v.title} | Knowledge Check`,
+  };
+}
+
 function makeVideosAvailable(
   base: Omit<Video, "isLocked">[],
   completedIds: Set<number>,
@@ -1601,6 +1657,43 @@ function makeVideosAvailable(
     const isCompleted = completedIds.has(v.id);
     return { ...v, isCompleted, isLocked: false };
   });
+}
+
+// Applies the batch's section access and the one-by-one unlock rule.
+//  - Advisors only get the sections their batch was given; everything else is hidden.
+//  - Inside a section a video opens only after the one before it is completed (completed ones can
+//    be rewatched). "Coming soon" videos are skipped by the chain so they never block anyone.
+//  - Trainers / admins see everything open.
+function applyAccess(videos: Video[], access: VideoAccess | null): Video[] {
+  if (!access) return [];
+  if (access.unrestricted) {
+    return videos.map((v) => ({ ...v, isLocked: v.comingSoon === true }));
+  }
+  const allowed = new Set(access.allowedCategories);
+  const done = new Set(access.completedVideoIds);
+  const previousDone = new Map<string, boolean>();
+  return videos
+    .filter((v) => allowed.has(v.category))
+    .map((v) => {
+      if (v.comingSoon) return { ...v, isCompleted: false, isLocked: true };
+      const isCompleted = done.has(v.id);
+      const prev = previousDone.get(v.category);
+      const isLocked = !isCompleted && prev === false;
+      previousDone.set(v.category, isCompleted);
+      return { ...v, isCompleted, isLocked };
+    });
+}
+
+// Groups consecutive videos that share a subject, so Win-back can show subject headings.
+function groupBySubject(videos: Video[]): { subject: string | null; videos: Video[] }[] {
+  const groups: { subject: string | null; videos: Video[] }[] = [];
+  for (const v of videos) {
+    const subject = v.subject ?? null;
+    const last = groups[groups.length - 1];
+    if (last && last.subject === subject) last.videos.push(v);
+    else groups.push({ subject, videos: [v] });
+  }
+  return groups;
 }
 
 // --- Main Page ---
@@ -1737,6 +1830,28 @@ export default function VideosPage() {
   const [completedIds, setCompletedIds] = useState<Set<number>>(new Set());
   const [completedIdsLoadedFor, setCompletedIdsLoadedFor] = useState<string | null>(null);
 
+  // Which sections this person may see and what they have completed -- from the server, so it
+  // can't be changed from the browser. Advisors only see what their batch was given.
+  const [access, setAccess] = useState<VideoAccess | null>(null);
+  const [accessError, setAccessError] = useState<string | null>(null);
+
+  const loadAccess = () => {
+    if (!token) return Promise.resolve();
+    return fetch("/api/video-access/me", { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (r) => {
+        if (!r.ok) throw new Error("access");
+        return (await r.json()) as VideoAccess;
+      })
+      .then((data) => { setAccess(data); setAccessError(null); })
+      .catch(() => setAccessError("Couldn't load your assigned videos. Please check your connection and try again."));
+  };
+
+  useEffect(() => {
+    setAccess(null);
+    loadAccess();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
   // Load this specific employee's completed videos once we know who's actually logged in --
   // and RELOAD if the logged-in account changes (e.g. logging out and into a different account
   // in the same browser tab), so no one ever inherits someone else's completion history.
@@ -1789,11 +1904,21 @@ export default function VideosPage() {
       : [];
   });
 
-  const baseList = apiVideos.length > 0 ? apiVideos : MOCK_VIDEOS_BASE;
-  const videosToShow = makeVideosAvailable(baseList, completedIds);
-  const isLoading = coursesLoading;
+  const baseList = (apiVideos.length > 0 ? apiVideos : MOCK_VIDEOS_BASE).map(withWinbackQuiz);
+  const videosToShow = applyAccess(makeVideosAvailable(baseList, completedIds), access)
+    .filter((v) => v.category !== "all"); // old placeholder entries that never had their own tab
+  const isLoading = coursesLoading || (!access && !accessError);
+
+  // Tabs: advisors only get the sections their batch was given.
+  const sectionCategories = CATEGORIES.filter(
+    (cat) => cat.value !== "all" && (access?.unrestricted || access?.allowedCategories.includes(cat.value)),
+  );
+  const isAdvisorView = access ? !access.unrestricted : true;
 
   const markComplete = (videoId: number) => {
+    // Show the next video as open straight away; the server confirmation below corrects it if
+    // the completion was not accepted.
+    setAccess((prev) => prev && { ...prev, completedVideoIds: [...new Set([...prev.completedVideoIds, videoId])] });
     setCompletedIds((prev) => {
       const next = new Set(prev);
       next.add(videoId);
@@ -1808,7 +1933,7 @@ export default function VideosPage() {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ videoId, videoTitle: video?.title, category: video?.category }),
-      }).catch(() => { /* best-effort -- local completion state already updated above */ });
+      }).then(() => loadAccess()).catch(() => loadAccess());
     }
   };
 
@@ -1816,7 +1941,34 @@ export default function VideosPage() {
     ? videosToShow
     : videosToShow.filter((v) => v.category === activeCategory);
 
-  const completedCount = videosToShow.filter((v) => v.isCompleted).length;
+  // "Coming soon" videos have no file yet, so they don't count towards progress.
+  const playableVideos = videosToShow.filter((v) => !v.comingSoon);
+  const completedCount = playableVideos.filter((v) => v.isCompleted).length;
+
+  if (accessError) {
+    return (
+      <AppLayout title="Videos">
+        <div className="p-6 flex flex-col items-center justify-center py-24 text-center gap-3">
+          <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3 max-w-md">{accessError}</p>
+          <Button onClick={() => { setAccessError(null); loadAccess(); }} className="bg-primary hover:bg-primary/90">Try again</Button>
+        </div>
+      </AppLayout>
+    );
+  }
+
+  if (access && !access.unrestricted && sectionCategories.length === 0) {
+    return (
+      <AppLayout title="Videos">
+        <div className="p-6 flex flex-col items-center justify-center py-24 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-muted flex items-center justify-center mb-4">
+            <Lock className="w-7 h-7 text-muted-foreground" />
+          </div>
+          <h3 className="text-base font-semibold text-foreground mb-1">No videos assigned yet</h3>
+          <p className="text-sm text-muted-foreground max-w-sm">Your trainer hasn't opened any video section for your batch yet. Please check back soon or ask your trainer.</p>
+        </div>
+      </AppLayout>
+    );
+  }
 
   return (
     <AppLayout title="Videos">
@@ -1824,10 +1976,10 @@ export default function VideosPage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-xl font-bold text-foreground">Training Videos</h1>
-            <p className="text-sm text-muted-foreground mt-0.5">{completedCount} of {videosToShow.length} completed</p>
+            <p className="text-sm text-muted-foreground mt-0.5">{completedCount} of {playableVideos.length} completed</p>
           </div>
           <div className="text-right">
-            <p className="text-2xl font-bold text-primary">{Math.round((completedCount / videosToShow.length) * 100) || 0}%</p>
+            <p className="text-2xl font-bold text-primary">{Math.round((completedCount / playableVideos.length) * 100) || 0}%</p>
             <p className="text-xs text-muted-foreground">Overall progress</p>
           </div>
         </div>
@@ -1857,7 +2009,7 @@ export default function VideosPage() {
                   data-testid="all-dropdown-menu"
                   className="absolute left-0 top-full mt-2 w-52 bg-card border border-border rounded-xl shadow-lg overflow-hidden z-20 py-1"
                 >
-                  {CATEGORIES.filter((cat) => cat.value !== "all").map((cat) => (
+                  {sectionCategories.map((cat) => (
                     <button
                       key={cat.value}
                       role="menuitem"
@@ -1880,7 +2032,7 @@ export default function VideosPage() {
               </>
             )}
           </div>
-          {CATEGORIES.filter((cat) => cat.value !== "all").map((cat) => (
+          {sectionCategories.map((cat) => (
             <button
               key={cat.value}
               data-testid={`tab-${cat.value}`}
@@ -1898,7 +2050,9 @@ export default function VideosPage() {
 
         <div className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium bg-green-50 border border-green-200 text-green-800">
           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-          All training videos are available. Complete each video to track your progress.
+          {isAdvisorView
+            ? "Videos open one by one — complete each video to unlock the next."
+            : "Trainer view: every video is open for you."}
         </div>
 
         {isLoading ? (
@@ -1907,7 +2061,7 @@ export default function VideosPage() {
           </div>
         ) : activeCategory === "all" ? (
           <div className="flex flex-col gap-3 max-w-2xl">
-            {CATEGORIES.filter((cat) => cat.value !== "all").map((cat) => {
+            {sectionCategories.map((cat) => {
               const catVideos = videosToShow.filter((v) => v.category === cat.value);
               const catCompleted = catVideos.filter((v) => v.isCompleted).length;
               return (
@@ -1940,9 +2094,20 @@ export default function VideosPage() {
             <p className="text-sm text-muted-foreground">Check back once new content is published.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-            {filtered.map((v) => (
-              <VideoCard key={v.id} video={v} onPlay={setPlayingVideo} />
+          <div className="flex flex-col gap-8">
+            {groupBySubject(filtered).map((group, index) => (
+              <div key={`${group.subject ?? "all"}-${index}`} className="flex flex-col gap-3">
+                {group.subject && (
+                  <h2 className="text-sm font-bold text-foreground uppercase tracking-wide border-l-4 border-primary pl-3" data-testid="video-subject-heading">
+                    {group.subject}
+                  </h2>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+                  {group.videos.map((v) => (
+                    <VideoCard key={v.id} video={v} onPlay={setPlayingVideo} />
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         )}
@@ -1951,6 +2116,7 @@ export default function VideosPage() {
       {playingVideo && (
         <VideoPlayerModal
           video={playingVideo}
+          freePlayback={access?.unrestricted === true}
           onClose={() => setPlayingVideo(null)}
           onComplete={() => {
             markComplete(playingVideo.id);

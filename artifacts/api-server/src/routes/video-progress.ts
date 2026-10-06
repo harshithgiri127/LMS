@@ -2,6 +2,7 @@ import { Router } from "express";
 import { db } from "@workspace/db";
 import { requireAuth, type AuthRequest } from "../middlewares/auth";
 import { logger } from "../lib/logger";
+import { checkVideoGate, findCatalogVideoById } from "../lib/video-access";
 
 const router = Router();
 
@@ -67,6 +68,16 @@ router.post("/video-progress/mark-complete", requireAuth, async (req: AuthReques
     if (typeof videoId !== "number") {
       res.status(400).json({ error: "videoId is required." });
       return;
+    }
+    // An advisor can only complete a video that is open to them (their batch has the section and
+    // the previous video is done) -- so nobody can skip ahead by calling this directly.
+    const catalogVideo = findCatalogVideoById(videoId);
+    if (catalogVideo) {
+      const gate = await checkVideoGate(employeeId, req.employee!.role, catalogVideo);
+      if (!gate.ok) {
+        res.status(gate.status).json({ error: gate.error });
+        return;
+      }
     }
     await db.execute(
       `INSERT INTO video_progress (employee_id, video_id, video_title, category)
