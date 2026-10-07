@@ -855,8 +855,119 @@ function saveBatchHistory(history: SavedBatch[]) {
   } catch { /* ignore */ }
 }
 
+// The video sections an advisor batch can be given access to (the tabs on the Videos page).
+const VIDEO_SECTIONS = ["Pre-Order", "Pre-Delivery", "Post-Delivery", "ED", "Win-back"];
+
+function SectionPicker({ selected, onChange }: { selected: string[]; onChange: (next: string[]) => void }) {
+  const toggle = (section: string) =>
+    onChange(selected.includes(section) ? selected.filter((s) => s !== section) : [...selected, section]);
+  return (
+    <div className="flex flex-wrap gap-2">
+      {VIDEO_SECTIONS.map((section) => {
+        const on = selected.includes(section);
+        return (
+          <button
+            key={section}
+            type="button"
+            onClick={() => toggle(section)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+              on ? "bg-primary text-white border-primary" : "bg-card text-muted-foreground border-border hover:text-foreground"
+            }`}
+          >
+            {on ? "✓ " : ""}{section}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// Controls which video sections each batch can see. Advisors only ever see the sections ticked
+// here (and must finish videos one by one); trainers and admins always see everything.
+function BatchAccessPanel() {
+  const { token } = useAuth();
+  const [batches, setBatches] = useState<{ batchName: string; advisorCount: number; allowedCategories: string[] }[] | null>(null);
+  const [draft, setDraft] = useState<Record<string, string[]>>({});
+  const [savingBatch, setSavingBatch] = useState<string | null>(null);
+  const [savedBatch, setSavedBatch] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = () => {
+    if (!token) return;
+    tgApiGet("/admin/video-access", token)
+      .then((data) => {
+        setBatches(data.batches);
+        setDraft(Object.fromEntries(data.batches.map((b: { batchName: string; allowedCategories: string[] }) => [b.batchName, b.allowedCategories])));
+        setError(null);
+      })
+      .catch(() => setError("Couldn't load batch video access."));
+  };
+  useEffect(load, [token]);
+
+  const save = async (batchName: string) => {
+    if (!token) return;
+    setSavingBatch(batchName);
+    setError(null);
+    try {
+      await tgApiSend("PUT", "/admin/video-access", token, { batchName, allowedCategories: draft[batchName] ?? [] });
+      setSavedBatch(batchName);
+      setTimeout(() => setSavedBatch((current) => (current === batchName ? null : current)), 2500);
+      load();
+    } catch {
+      setError("Couldn't save. Please try again.");
+    } finally {
+      setSavingBatch(null);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-border bg-card p-5">
+      <p className="text-sm font-bold text-foreground mb-1">Batch Video Access</p>
+      <p className="text-xs text-muted-foreground mb-4">
+        Choose which video sections each batch can see. Advisors only see the ticked sections and must complete videos one by one — the next video opens only after the previous one is finished. Trainers and admins always see everything.
+      </p>
+      {error && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{error}</p>}
+      {!batches ? (
+        <p className="text-xs text-muted-foreground">Loading batches...</p>
+      ) : batches.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No advisor batches yet. Create a batch below.</p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {batches.map((b) => {
+            const current = draft[b.batchName] ?? [];
+            const changed = [...current].sort().join(",") !== [...b.allowedCategories].sort().join(",");
+            return (
+              <div key={b.batchName} className="border border-border rounded-xl p-4 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-foreground">{b.batchName}</p>
+                    <p className="text-xs text-muted-foreground">{b.advisorCount} advisor{b.advisorCount === 1 ? "" : "s"}</p>
+                  </div>
+                  <Button
+                    size="sm"
+                    disabled={!changed || savingBatch === b.batchName}
+                    onClick={() => save(b.batchName)}
+                    className="bg-primary hover:bg-primary/90"
+                  >
+                    {savingBatch === b.batchName ? "Saving..." : savedBatch === b.batchName ? "Saved ✓" : "Save"}
+                  </Button>
+                </div>
+                <SectionPicker selected={current} onChange={(next) => setDraft((d) => ({ ...d, [b.batchName]: next }))} />
+                {current.length === 0 && (
+                  <p className="text-[11px] text-amber-700">No section selected — this batch will see no videos.</p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function BatchCreationPanel() {
   const { token } = useAuth();
+  const [sections, setSections] = useState<string[]>([]);
   const [batchName, setBatchName] = useState("");
   const [namesText, setNamesText] = useState("");
   const [creating, setCreating] = useState(false);
@@ -884,7 +995,7 @@ function BatchCreationPanel() {
     setCreating(true);
     setError(null);
     try {
-      const data = await tgApiSend("POST", "/admin/batches/create", token, { batchName: batchName.trim(), advisorNames: nameList });
+      const data = await tgApiSend("POST", "/admin/batches/create", token, { batchName: batchName.trim(), advisorNames: nameList, allowedCategories: sections });
       const newBatch: SavedBatch = { batchName: data.batchName, credentials: data.credentials, createdAt: new Date().toISOString() };
       const updatedHistory = [newBatch, ...history];
       setHistory(updatedHistory);
@@ -892,6 +1003,7 @@ function BatchCreationPanel() {
       setExpandedBatch(newBatch.batchName + newBatch.createdAt);
       setBatchName("");
       setNamesText("");
+      setSections([]);
     } catch (err: any) {
       const body = await err?.json?.().catch(() => null);
       setError(body?.error ?? "Couldn't create the batch. Please try again.");
@@ -922,6 +1034,13 @@ function BatchCreationPanel() {
             className="w-full text-sm border border-border rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-primary/30"
           />
           {nameList.length > 0 && <p className="text-xs text-muted-foreground">{nameList.length} advisor{nameList.length === 1 ? "" : "s"} ready to add</p>}
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label className="text-xs font-bold text-muted-foreground">Video sections this batch can see</label>
+          <SectionPicker selected={sections} onChange={setSections} />
+          <p className="text-xs text-muted-foreground">
+            {sections.length === 0 ? "Nothing selected — advisors won't see any videos until you open a section (you can change this anytime in Batch Video Access above)." : "Advisors in this batch will only see the selected sections."}
+          </p>
         </div>
         {error && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
         <Button
@@ -1319,6 +1438,8 @@ function DashboardContent() {
             <TollGateManagementPanel />
 
             <ArcadeManagementPanel />
+
+            <BatchAccessPanel />
 
             <BatchCreationPanel />
 

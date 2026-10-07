@@ -9,6 +9,7 @@ import {
   resolveObjectKey,
 } from "../lib/s3";
 import { logger } from "../lib/logger";
+import { checkVideoGate, findCatalogVideoByKey } from "../lib/video-access";
 
 const router: IRouter = Router();
 
@@ -40,6 +41,24 @@ router.get("/videos/play-url", requireAuth, async (req: AuthRequest, res) => {
   if (!isValidVideoKey(key)) {
     res.status(400).json({ error: "Invalid video key." });
     return;
+  }
+
+  // Advisors may only get a playable link for a video their batch has been given AND that is
+  // unlocked for them (previous video completed). Trainers/admins are never restricted. A key
+  // that is not in the catalog is let through, so a newly uploaded video can never break playback.
+  const catalogVideo = findCatalogVideoByKey(key, config.prefix);
+  if (catalogVideo) {
+    try {
+      const gate = await checkVideoGate(req.employee!.id, req.employee!.role, catalogVideo);
+      if (!gate.ok) {
+        res.status(gate.status).json({ error: gate.error });
+        return;
+      }
+    } catch (err) {
+      logger.error({ err }, "video gate check failed");
+      res.status(500).json({ error: "Could not verify video access." });
+      return;
+    }
   }
 
   const objectKey = resolveObjectKey(key, config.prefix);

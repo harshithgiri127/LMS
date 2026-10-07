@@ -4,6 +4,7 @@ import { db, employeesTable } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { requireAuth, requireRole, type AuthRequest } from "../middlewares/auth";
 import { logger } from "../lib/logger";
+import { sanitizeCategories, setBatchCategories } from "../lib/video-access";
 
 const router = Router();
 const ADMIN_ROLES = ["admin", "super_admin"];
@@ -36,7 +37,7 @@ function nameToIdBase(name: string): string {
 // time the plaintext passwords are ever available, since only irreversible hashes are stored.
 router.post("/admin/batches/create", requireAuth, requireRole(...ADMIN_ROLES), async (req: AuthRequest, res) => {
   try {
-    const { batchName, advisorNames } = req.body as { batchName?: string; advisorNames?: string[] };
+    const { batchName, advisorNames, allowedCategories } = req.body as { batchName?: string; advisorNames?: string[]; allowedCategories?: string[] };
     if (!batchName?.trim()) {
       res.status(400).json({ error: "A batch name is required." });
       return;
@@ -80,8 +81,13 @@ router.post("/admin/batches/create", requireAuth, requireRole(...ADMIN_ROLES), a
       created.push({ employeeId, name, password });
     }
 
-    logger.info({ batchName, count: created.length }, "Created new advisor batch");
-    res.json({ ok: true, batchName: batchName.trim(), credentials: created });
+    // Which video sections this batch can see. Nothing is open unless the trainer picks it here
+    // (or later from the batch access panel).
+    const categories = sanitizeCategories(allowedCategories);
+    await setBatchCategories(batchName.trim(), categories);
+
+    logger.info({ batchName, count: created.length, categories }, "Created new advisor batch");
+    res.json({ ok: true, batchName: batchName.trim(), credentials: created, allowedCategories: categories });
   } catch (err) {
     logger.error({ err }, "batch create error");
     res.status(500).json({ error: "Internal server error" });
