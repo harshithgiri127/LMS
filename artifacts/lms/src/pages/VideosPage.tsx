@@ -3,7 +3,6 @@ import { motion, AnimatePresence } from "framer-motion";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { useListCourses, useGetMyProgress } from "@workspace/api-client-react";
 import useAuth from "@/hooks/use-auth";
-import { getWinbackQuizPool, WINBACK_QUIZ_QUESTION_COUNT } from "@/lib/winback-quizzes";
 import { Play, Pause, CheckCircle2, Lock, X, Download, ChevronRight, ChevronDown, Check, Trophy, Bot, Sparkles, Send, User, RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -1635,21 +1634,6 @@ function saveCompletedIds(ids: Set<number>, employeeId?: string | null) {
   } catch { /* ignore */ }
 }
 
-// Win-back videos get a 5-question knowledge check after the video. A wrong answer replays the
-// video; the next video unlocks only after all 5 are right. Questions live in lib/winback-quizzes.ts.
-function withWinbackQuiz(v: Omit<Video, "isLocked">): Omit<Video, "isLocked"> {
-  if (v.category !== "Win-back" || v.quiz || v.comingSoon) return v;
-  const pool = getWinbackQuizPool(v.id);
-  if (!pool || pool.length === 0) return v;
-  return {
-    ...v,
-    quiz: pool,
-    quizMode: "replay-on-wrong",
-    quizCount: WINBACK_QUIZ_QUESTION_COUNT,
-    quizTitle: `${v.title} | Knowledge Check`,
-  };
-}
-
 function makeVideosAvailable(
   base: Omit<Video, "isLocked">[],
   completedIds: Set<number>,
@@ -1905,7 +1889,7 @@ export default function VideosPage() {
       : [];
   });
 
-  const baseList = (apiVideos.length > 0 ? apiVideos : MOCK_VIDEOS_BASE).map(withWinbackQuiz);
+  const baseList = apiVideos.length > 0 ? apiVideos : MOCK_VIDEOS_BASE;
   const videosToShow = applyAccess(makeVideosAvailable(baseList, completedIds), access)
     .filter((v) => v.category !== "all"); // old placeholder entries that never had their own tab
   const isLoading = coursesLoading || (!access && !accessError);
