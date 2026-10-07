@@ -67,6 +67,8 @@ export const VIDEO_CATALOG: CatalogVideo[] = [
   { id: 122, category: "Win-back", key: "Soft_Skill_Essentials_1_2_and_1_3.mp4", comingSoon: false },
   { id: 123, category: "Win-back", key: "Soft_Skill_Essentials_1_4.mp4", comingSoon: false },
   { id: 124, category: "Win-back", key: "Soft_Skill_Essentials_Skill_5_and_Ending.mp4", comingSoon: false },
+  { id: 129, category: "Win-back", key: "Ozonetel_Navigation_and_Disposition.mp4", comingSoon: true },
+  { id: 130, category: "Win-back", key: "Points_to_Remember.mp4", comingSoon: false },
   { id: 11, category: "all", key: null, comingSoon: false },
   { id: 12, category: "all", key: null, comingSoon: false },
 ];
