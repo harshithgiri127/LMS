@@ -9,6 +9,7 @@ import LoginPage from "@/pages/LoginPage";
 import DashboardPage from "@/pages/DashboardPage";
 import VideosPage from "@/pages/VideosPage";
 import PktPage from "@/pages/PktPage";
+import DownloadsPage from "@/pages/DownloadsPage";
 import AchievementsPage from "@/pages/AchievementsPage";
 import CertificationsPage from "@/pages/CertificationsPage";
 import NotificationsPage from "@/pages/NotificationsPage";
@@ -53,6 +54,7 @@ function Router() {
       <Route path="/dashboard"><ProtectedRoute component={DashboardPage} /></Route>
       <Route path="/courses"><Redirect to="/videos" /></Route>
       <Route path="/videos"><ProtectedRoute component={VideosPage} /></Route>
+      <Route path="/downloads"><ProtectedRoute component={DownloadsPage} /></Route>
       <Route path="/pkt"><ProtectedRoute component={PktPage} /></Route>
       <Route path="/achievements"><ProtectedRoute component={AchievementsPage} /></Route>
       <Route path="/certifications"><ProtectedRoute component={CertificationsPage} /></Route>

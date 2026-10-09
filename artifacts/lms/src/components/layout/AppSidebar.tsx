@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
-import { LayoutGrid, Video, CheckSquare, Bell, Trophy, Award, Bot, BarChart3, LogOut, ShieldCheck, Gamepad2 } from "lucide-react";
+import { LayoutGrid, Video, CheckSquare, Bell, Trophy, Award, Bot, BarChart3, LogOut, ShieldCheck, Gamepad2, FileDown, Compass } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import useAuth from "@/hooks/use-auth";
 
@@ -161,6 +161,7 @@ export function AppSidebar() {
           <p className="text-[11px] font-bold text-muted-foreground/60 uppercase tracking-wider mb-2 px-3">Learning</p>
           <div className="flex flex-col gap-0.5">
             <NavItem href="/videos" icon={Video} label="Videos" />
+            <NavItem href="/downloads" icon={FileDown} label="Downloads" />
             <NavItem href="/pkt" icon={CheckSquare} label="PKT" badge={pendingPkt > 0 ? String(pendingPkt) : undefined} />
           </div>
         </div>
@@ -191,6 +192,14 @@ export function AppSidebar() {
       </div>
 
       <div className="p-4 border-t border-border mt-auto flex flex-col gap-1">
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new Event("lms:open-tour"))}
+          className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-semibold text-primary bg-primary/5 hover:bg-primary/10 transition-colors"
+          data-testid="button-take-tour"
+        >
+          <Compass className="w-4 h-4" /> Take a tour
+        </button>
         <Link href="/profile" className="flex items-center gap-3 px-2 py-2 hover:bg-muted rounded-lg transition-colors cursor-pointer" data-testid="link-profile">
           <Avatar className="h-9 w-9 border border-border">
             <AvatarFallback className="bg-primary/10 text-primary text-xs font-semibold">{initials}</AvatarFallback>

@@ -8,6 +8,7 @@ import { sanitizeCategories, setBatchCategories } from "../lib/video-access";
 
 const router = Router();
 const ADMIN_ROLES = ["admin", "super_admin"];
+const CREATE_ROLES = [...ADMIN_ROLES, "trainer"];
 const KEY_LENGTH = 64;
 
 function hashPassword(password: string): string {
@@ -35,36 +36,68 @@ function nameToIdBase(name: string): string {
 // Creates one real, named advisor account per name, all tagged with the same batchName, each
 // with a freshly generated password. Returns the full credential list once -- this is the only
 // time the plaintext passwords are ever available, since only irreversible hashes are stored.
-router.post("/admin/batches/create", requireAuth, requireRole(...ADMIN_ROLES), async (req: AuthRequest, res) => {
+router.post("/admin/batches/create", requireAuth, requireRole(...CREATE_ROLES), async (req: AuthRequest, res) => {
   try {
-    const { batchName, advisorNames, allowedCategories } = req.body as { batchName?: string; advisorNames?: string[]; allowedCategories?: string[] };
+    const { batchName, advisorNames, advisors, allowedCategories, quizEnabled } = req.body as {
+      batchName?: string;
+      advisorNames?: string[];
+      // Preferred: each advisor with an optional user ID and password chosen by the trainer.
+      advisors?: { name?: string; employeeId?: string; password?: string }[];
+      allowedCategories?: string[];
+      quizEnabled?: boolean;
+    };
     if (!batchName?.trim()) {
       res.status(400).json({ error: "A batch name is required." });
       return;
     }
-    const names = (advisorNames ?? []).map((n) => n.trim()).filter(Boolean);
-    if (names.length === 0) {
+    const wanted: { name: string; employeeId?: string; password?: string }[] = Array.isArray(advisors) && advisors.length > 0
+      ? advisors.map((a) => ({ name: (a.name ?? "").trim(), employeeId: (a.employeeId ?? "").trim().toUpperCase() || undefined, password: (a.password ?? "").trim() || undefined }))
+      : (advisorNames ?? []).map((n) => ({ name: n.trim() }));
+    const list = wanted.filter((a) => a.name);
+    if (list.length === 0) {
       res.status(400).json({ error: "At least one advisor name is required." });
       return;
+    }
+
+    // Validate everything first so a typo in row 9 doesn't leave 8 accounts half-created.
+    const seen = new Set<string>();
+    for (const a of list) {
+      if (a.employeeId) {
+        if (!/^[A-Z0-9][A-Z0-9._-]{2,29}$/.test(a.employeeId)) {
+          res.status(400).json({ error: `User ID "${a.employeeId}" is not valid. Use 3-30 letters, numbers, dot, dash or underscore.` });
+          return;
+        }
+        if (seen.has(a.employeeId)) { res.status(400).json({ error: `User ID "${a.employeeId}" is repeated in this list.` }); return; }
+        seen.add(a.employeeId);
+        const [taken] = await db.select({ id: employeesTable.id }).from(employeesTable).where(eq(employeesTable.employeeId, a.employeeId)).limit(1);
+        if (taken) { res.status(409).json({ error: `User ID "${a.employeeId}" already exists. Pick another one.` }); return; }
+      }
+      if (a.password && a.password.length < 6) {
+        res.status(400).json({ error: `Password for ${a.name} is too short (minimum 6 characters).` });
+        return;
+      }
     }
 
     const joiningDate = new Date().toISOString().slice(0, 10);
     const created: { employeeId: string; name: string; password: string }[] = [];
 
-    for (const name of names) {
-      const idBase = nameToIdBase(name);
-      let employeeId = "";
-      let attempt = 0;
-      // Guarantee uniqueness even if two advisors in this batch share a similar name.
-      while (attempt < 50) {
-        const suffix = attempt === 0 ? String(Math.floor(10 + Math.random() * 90)) : String(Math.floor(100 + Math.random() * 900));
-        employeeId = `CX-${idBase}${suffix}`;
-        const [existing] = await db.select({ id: employeesTable.id }).from(employeesTable).where(eq(employeesTable.employeeId, employeeId)).limit(1);
-        if (!existing) break;
-        attempt += 1;
+    for (const adv of list) {
+      const name = adv.name;
+      let employeeId = adv.employeeId ?? "";
+      if (!employeeId) {
+        const idBase = nameToIdBase(name);
+        let attempt = 0;
+        // Guarantee uniqueness even if two advisors in this batch share a similar name.
+        while (attempt < 50) {
+          const suffix = attempt === 0 ? String(Math.floor(10 + Math.random() * 90)) : String(Math.floor(100 + Math.random() * 900));
+          employeeId = `CX-${idBase}${suffix}`;
+          const [existing] = await db.select({ id: employeesTable.id }).from(employeesTable).where(eq(employeesTable.employeeId, employeeId)).limit(1);
+          if (!existing) break;
+          attempt += 1;
+        }
       }
 
-      const password = generatePassword();
+      const password = adv.password ?? generatePassword();
       const passwordHash = hashPassword(password);
 
       await db.insert(employeesTable).values({
@@ -77,14 +110,14 @@ router.post("/admin/batches/create", requireAuth, requireRole(...ADMIN_ROLES), a
         batchName: batchName.trim(),
         passwordHash,
       });
-
       created.push({ employeeId, name, password });
     }
 
     // Which video sections this batch can see. Nothing is open unless the trainer picks it here
     // (or later from the batch access panel).
     const categories = sanitizeCategories(allowedCategories);
-    await setBatchCategories(batchName.trim(), categories);
+    // New batches get the per-video quiz switched on unless the trainer turns it off.
+    await setBatchCategories(batchName.trim(), categories, quizEnabled !== false);
 
     logger.info({ batchName, count: created.length, categories }, "Created new advisor batch");
     res.json({ ok: true, batchName: batchName.trim(), credentials: created, allowedCategories: categories });

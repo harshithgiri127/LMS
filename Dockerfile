@@ -54,6 +54,8 @@ RUN npm install --no-save --omit=dev \
 # Built API bundle and the built SPA (served by the API via CLIENT_DIST_DIR).
 COPY --from=builder /app/artifacts/api-server/dist /app/dist
 COPY --from=builder /app/artifacts/lms/dist/public /app/public
+# Files advisors can download from the Downloads page (e.g. the Win-back scripts workbook).
+COPY --from=builder /app/artifacts/api-server/downloads /app/downloads
 
 # Run as a non-root, unprivileged user (matches the chart's securityContext).
 RUN useradd -r -u 10001 -m appuser && chown -R appuser:appuser /app

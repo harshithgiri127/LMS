@@ -1,6 +1,7 @@
 import { ReactNode } from "react";
 import { AppSidebar } from "./AppSidebar";
 import { AppTopbar } from "./AppTopbar";
+import { GuidedTour } from "@/components/lms/GuidedTour";
 
 interface AppLayoutProps {
   children: ReactNode;
@@ -13,6 +14,7 @@ export function AppLayout({ children, title, variant = "default" }: AppLayoutPro
   return (
     <div className="flex h-screen overflow-hidden bg-background">
       <AppSidebar />
+      <GuidedTour />
       <div className="flex-1 flex flex-col min-w-0">
         <AppTopbar title={title} />
         {variant === "full" ? (

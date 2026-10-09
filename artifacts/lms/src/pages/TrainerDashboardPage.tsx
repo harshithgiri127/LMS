@@ -13,6 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { EngagementPanel } from "@/components/lms/EngagementPanel";
 
 function useCountUp(target: number, durationMs = 900) {
   const [value, setValue] = React.useState(0);
@@ -882,22 +883,30 @@ function SectionPicker({ selected, onChange }: { selected: string[]; onChange: (
   );
 }
 
-// Controls which video sections each batch can see. Advisors only ever see the sections ticked
-// here (and must finish videos one by one); trainers and admins always see everything.
+type AccessBatch = { batchName: string; advisorCount: number; allowedCategories: string[]; quizEnabled: boolean; createdAt: string | null };
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+// Controls which video sections each batch can see, and whether the per-video quiz is on.
+// Advisors only ever see the sections ticked here (and must finish videos one by one);
+// trainers and admins always see everything. Batches are grouped Year > Month (newest first)
+// so the list stays short -- only the latest month is open by default.
 function BatchAccessPanel() {
   const { token } = useAuth();
-  const [batches, setBatches] = useState<{ batchName: string; advisorCount: number; allowedCategories: string[] }[] | null>(null);
-  const [draft, setDraft] = useState<Record<string, string[]>>({});
+  const [batches, setBatches] = useState<AccessBatch[] | null>(null);
+  const [draft, setDraft] = useState<Record<string, { cats: string[]; quiz: boolean }>>({});
   const [savingBatch, setSavingBatch] = useState<string | null>(null);
   const [savedBatch, setSavedBatch] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
   const load = () => {
     if (!token) return;
     tgApiGet("/admin/video-access", token)
       .then((data) => {
         setBatches(data.batches);
-        setDraft(Object.fromEntries(data.batches.map((b: { batchName: string; allowedCategories: string[] }) => [b.batchName, b.allowedCategories])));
+        setDraft(Object.fromEntries(data.batches.map((b: AccessBatch) => [b.batchName, { cats: b.allowedCategories, quiz: b.quizEnabled }])));
         setError(null);
       })
       .catch(() => setError("Couldn't load batch video access."));
@@ -909,7 +918,8 @@ function BatchAccessPanel() {
     setSavingBatch(batchName);
     setError(null);
     try {
-      await tgApiSend("PUT", "/admin/video-access", token, { batchName, allowedCategories: draft[batchName] ?? [] });
+      const d = draft[batchName];
+      await tgApiSend("PUT", "/admin/video-access", token, { batchName, allowedCategories: d?.cats ?? [], quizEnabled: d?.quiz ?? false });
       setSavedBatch(batchName);
       setTimeout(() => setSavedBatch((current) => (current === batchName ? null : current)), 2500);
       load();
@@ -920,45 +930,114 @@ function BatchAccessPanel() {
     }
   };
 
+  // Year -> Month -> batches, newest first. Batches with no date (the old "(no batch)" group) go last.
+  const groups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = (batches ?? []).filter((b) => !q || b.batchName.toLowerCase().includes(q));
+    const years = new Map<string, Map<string, AccessBatch[]>>();
+    for (const b of list) {
+      const d = b.createdAt ? new Date(b.createdAt) : null;
+      const year = d ? String(d.getFullYear()) : "Older";
+      const month = d ? `${String(d.getMonth()).padStart(2, "0")}|${MONTH_NAMES[d.getMonth()]}` : "00|No date";
+      if (!years.has(year)) years.set(year, new Map());
+      const months = years.get(year)!;
+      if (!months.has(month)) months.set(month, []);
+      months.get(month)!.push(b);
+    }
+    return [...years.entries()]
+      .sort((x, y) => (x[0] === "Older" ? 1 : y[0] === "Older" ? -1 : Number(y[0]) - Number(x[0])))
+      .map(([year, months]) => ({
+        year,
+        months: [...months.entries()]
+          .sort((x, y) => y[0].localeCompare(x[0]))
+          .map(([key, items]) => ({
+            key: `${year}-${key}`,
+            label: key.split("|")[1],
+            items: items.sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "")),
+          })),
+      }));
+  }, [batches, search]);
+
+  const latestKey = groups[0]?.months[0]?.key;
+  const isOpen = (key: string) => (search.trim() ? true : openGroups[key] ?? key === latestKey);
+  const toggleGroup = (key: string) => setOpenGroups((o) => ({ ...o, [key]: !isOpen(key) }));
+
   return (
     <div className="rounded-2xl border border-border bg-card p-5">
-      <p className="text-sm font-bold text-foreground mb-1">Batch Video Access</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
+        <p className="text-sm font-bold text-foreground">Batch Video Access</p>
+        <div className="relative w-full sm:w-60">
+          <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search batch…" className="h-8 pl-8 text-xs" />
+        </div>
+      </div>
       <p className="text-xs text-muted-foreground mb-4">
-        Choose which video sections each batch can see. Advisors only see the ticked sections and must complete videos one by one — the next video opens only after the previous one is finished. Trainers and admins always see everything.
+        Tick the sections each batch can see. Advisors complete videos one by one. <b>Video quiz</b> switches on the question set after each Win-back video. Trainers and admins always see everything.
       </p>
       {error && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{error}</p>}
       {!batches ? (
         <p className="text-xs text-muted-foreground">Loading batches...</p>
       ) : batches.length === 0 ? (
         <p className="text-xs text-muted-foreground">No advisor batches yet. Create a batch below.</p>
+      ) : groups.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No batch matches “{search}”.</p>
       ) : (
-        <div className="flex flex-col gap-3">
-          {batches.map((b) => {
-            const current = draft[b.batchName] ?? [];
-            const changed = [...current].sort().join(",") !== [...b.allowedCategories].sort().join(",");
-            return (
-              <div key={b.batchName} className="border border-border rounded-xl p-4 flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-bold text-foreground">{b.batchName}</p>
-                    <p className="text-xs text-muted-foreground">{b.advisorCount} advisor{b.advisorCount === 1 ? "" : "s"}</p>
+        <div className="flex flex-col gap-4 max-h-[560px] overflow-y-auto pr-1">
+          {groups.map((y) => (
+            <div key={y.year} className="flex flex-col gap-2">
+              <p className="text-xs font-black text-foreground tracking-widest uppercase flex items-center gap-2">
+                <span className="h-px flex-1 bg-border" /> {y.year} <span className="h-px flex-1 bg-border" />
+              </p>
+              {y.months.map((m) => {
+                const open = isOpen(m.key);
+                return (
+                  <div key={m.key} className="border border-border rounded-xl overflow-hidden">
+                    <button onClick={() => toggleGroup(m.key)} className="w-full flex items-center justify-between px-4 py-2.5 bg-muted/40 hover:bg-muted/70 transition-colors">
+                      <span className="text-sm font-bold text-foreground">{m.label} <span className="text-xs font-medium text-muted-foreground">· {m.items.length} batch{m.items.length === 1 ? "" : "es"}</span></span>
+                      <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
+                    </button>
+                    {open && (
+                      <div className="divide-y divide-border">
+                        {m.items.map((b) => {
+                          const d = draft[b.batchName] ?? { cats: b.allowedCategories, quiz: b.quizEnabled };
+                          const changed = [...d.cats].sort().join(",") !== [...b.allowedCategories].sort().join(",") || d.quiz !== b.quizEnabled;
+                          return (
+                            <div key={b.batchName} className="p-4 flex flex-col gap-3">
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <p className="text-sm font-bold text-foreground truncate">{b.batchName}</p>
+                                  <p className="text-xs text-muted-foreground">{b.advisorCount} advisor{b.advisorCount === 1 ? "" : "s"}{b.createdAt ? ` · created ${new Date(b.createdAt).toLocaleDateString()}` : ""}</p>
+                                </div>
+                                <div className="flex items-center gap-3 shrink-0">
+                                  <label className="flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer select-none">
+                                    <button
+                                      type="button"
+                                      role="switch"
+                                      aria-checked={d.quiz}
+                                      onClick={() => setDraft((x) => ({ ...x, [b.batchName]: { ...d, quiz: !d.quiz } }))}
+                                      className={`relative w-9 h-5 rounded-full transition-colors ${d.quiz ? "bg-primary" : "bg-muted-foreground/30"}`}
+                                    >
+                                      <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${d.quiz ? "translate-x-4" : ""}`} />
+                                    </button>
+                                    Video quiz
+                                  </label>
+                                  <Button size="sm" disabled={!changed || savingBatch === b.batchName} onClick={() => save(b.batchName)} className="bg-primary hover:bg-primary/90">
+                                    {savingBatch === b.batchName ? "Saving..." : savedBatch === b.batchName ? "Saved ✓" : "Save"}
+                                  </Button>
+                                </div>
+                              </div>
+                              <SectionPicker selected={d.cats} onChange={(next) => setDraft((x) => ({ ...x, [b.batchName]: { ...d, cats: next } }))} />
+                              {d.cats.length === 0 && <p className="text-[11px] text-amber-700">No section selected — this batch will see no videos.</p>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                  <Button
-                    size="sm"
-                    disabled={!changed || savingBatch === b.batchName}
-                    onClick={() => save(b.batchName)}
-                    className="bg-primary hover:bg-primary/90"
-                  >
-                    {savingBatch === b.batchName ? "Saving..." : savedBatch === b.batchName ? "Saved ✓" : "Save"}
-                  </Button>
-                </div>
-                <SectionPicker selected={current} onChange={(next) => setDraft((d) => ({ ...d, [b.batchName]: next }))} />
-                {current.length === 0 && (
-                  <p className="text-[11px] text-amber-700">No section selected — this batch will see no videos.</p>
-                )}
-              </div>
-            );
-          })}
+                );
+              })}
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -970,12 +1049,38 @@ function BatchCreationPanel() {
   const [sections, setSections] = useState<string[]>([]);
   const [batchName, setBatchName] = useState("");
   const [namesText, setNamesText] = useState("");
+  const [quizOn, setQuizOn] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<SavedBatch[]>(() => loadBatchHistory());
   const [expandedBatch, setExpandedBatch] = useState<string | null>(null);
 
-  const nameList = namesText.split("\n").map((n) => n.trim()).filter(Boolean);
+  // One advisor per line: "Name", or "Name, UserID", or "Name, UserID, Password". Anything left
+  // out is generated for you.
+  const rows = namesText
+    .split("\n")
+    .map((line) => line.split(/[,\t]/).map((x) => x.trim()))
+    .filter((parts) => parts[0])
+    .map(([name, employeeId, password]) => ({ name, employeeId: employeeId || undefined, password: password || undefined }));
+  const nameList = rows.map((r) => r.name);
+
+  // Suggestion helper: fills in a readable user ID and a strong password for every line, which
+  // you can still edit before creating.
+  const suggestCredentials = () => {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+    const pw = () => Array.from({ length: 8 }, () => chars[Math.floor(Math.random() * chars.length)]).join("") + "@1";
+    const used = new Set<string>();
+    const next = rows.map((r) => {
+      let id = r.employeeId;
+      if (!id) {
+        const base = (r.name.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 7)) || "ADVISOR";
+        do { id = `CX-${base}${Math.floor(10 + Math.random() * 90)}`; } while (used.has(id));
+      }
+      used.add(id);
+      return `${r.name}, ${id}, ${r.password ?? pw()}`;
+    });
+    setNamesText(next.join("\n"));
+  };
 
   const downloadCsvFor = (batchNameToUse: string, credentials: CreatedCredential[]) => {
     const header = ["Employee ID", "Name", "Password", "Batch"];
@@ -995,7 +1100,7 @@ function BatchCreationPanel() {
     setCreating(true);
     setError(null);
     try {
-      const data = await tgApiSend("POST", "/admin/batches/create", token, { batchName: batchName.trim(), advisorNames: nameList, allowedCategories: sections });
+      const data = await tgApiSend("POST", "/admin/batches/create", token, { batchName: batchName.trim(), advisors: rows, allowedCategories: sections, quizEnabled: quizOn });
       const newBatch: SavedBatch = { batchName: data.batchName, credentials: data.credentials, createdAt: new Date().toISOString() };
       const updatedHistory = [newBatch, ...history];
       setHistory(updatedHistory);
@@ -1004,6 +1109,7 @@ function BatchCreationPanel() {
       setBatchName("");
       setNamesText("");
       setSections([]);
+      setQuizOn(true);
     } catch (err: any) {
       const body = await err?.json?.().catch(() => null);
       setError(body?.error ?? "Couldn't create the batch. Please try again.");
@@ -1025,15 +1131,18 @@ function BatchCreationPanel() {
           <Input value={batchName} onChange={(e) => setBatchName(e.target.value)} placeholder="e.g. Batch 3 - Sept 2026" className="text-sm" />
         </div>
         <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-bold text-muted-foreground">Advisor Names (one per line)</label>
+          <label className="text-xs font-bold text-muted-foreground">Advisors — one per line: Name, User ID, Password</label>
           <textarea
             value={namesText}
             onChange={(e) => setNamesText(e.target.value)}
-            placeholder={"Ravi Kumar\nPriya Sharma\nAmit Singh\n..."}
+            placeholder={"Ravi Kumar, RAVI01, Ravi@2026\nPriya Sharma, PRIYA02\nAmit Singh\n(User ID and password are optional — missing ones are generated)"}
             rows={6}
             className="w-full text-sm border border-border rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-primary/30"
           />
-          {nameList.length > 0 && <p className="text-xs text-muted-foreground">{nameList.length} advisor{nameList.length === 1 ? "" : "s"} ready to add</p>}
+          <div className="flex items-center justify-between gap-3">
+            {nameList.length > 0 ? <p className="text-xs text-muted-foreground">{nameList.length} advisor{nameList.length === 1 ? "" : "s"} ready to add</p> : <span />}
+            <Button type="button" size="sm" variant="outline" disabled={nameList.length === 0} onClick={suggestCredentials} className="h-7 text-xs">Suggest IDs &amp; passwords</Button>
+          </div>
         </div>
         <div className="flex flex-col gap-1.5">
           <label className="text-xs font-bold text-muted-foreground">Video sections this batch can see</label>
@@ -1042,6 +1151,10 @@ function BatchCreationPanel() {
             {sections.length === 0 ? "Nothing selected — advisors won't see any videos until you open a section (you can change this anytime in Batch Video Access above)." : "Advisors in this batch will only see the selected sections."}
           </p>
         </div>
+        <label className="flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer select-none">
+          <input type="checkbox" checked={quizOn} onChange={(e) => setQuizOn(e.target.checked)} className="accent-[var(--color-primary,#E2231A)]" />
+          Show the quiz after each Win-back video for this batch
+        </label>
         {error && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
         <Button
           onClick={createBatch}
@@ -1090,127 +1203,6 @@ function BatchCreationPanel() {
               </div>
             );
           })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function VideoActivityPanel() {
-  const { token } = useAuth();
-  const [summaries, setSummaries] = useState<AdvisorVideoSummary[] | null>(null);
-  const [currentlyWatching, setCurrentlyWatching] = useState<CurrentlyWatching[] | null>(null);
-  const [quizAttempts, setQuizAttempts] = useState<QuizAttemptSummary[] | null>(null);
-  const [recent, setRecent] = useState<RecentVideoActivity[] | null>(null);
-  const [expandedAdvisor, setExpandedAdvisor] = useState<number | null>(null);
-
-  const refresh = () => {
-    if (!token) return;
-    tgApiGet("/video-progress/all", token).then((data) => {
-      setSummaries(data.advisorSummaries);
-      setCurrentlyWatching(data.currentlyWatching);
-      setQuizAttempts(data.quizAttempts);
-      setRecent(data.recentActivity);
-    });
-  };
-  useEffect(() => {
-    refresh();
-    // Live-ish view: refresh every 20s so "currently watching" stays current without a manual reload.
-    const interval = setInterval(refresh, 20000);
-    return () => clearInterval(interval);
-  }, [token]);
-
-  return (
-    <div className="rounded-2xl border border-border bg-card p-5">
-      <div className="flex items-center justify-between mb-1">
-        <p className="text-sm font-bold text-foreground">Video Watching Activity</p>
-        <Button size="sm" variant="outline" onClick={refresh} className="h-7 text-xs gap-1"><RefreshCw className="w-3 h-3" /> Refresh</Button>
-      </div>
-      <p className="text-xs text-muted-foreground mb-4">
-        Real activity reported by advisors as they watch and quiz -- currently-watching status updates every ~15s.
-      </p>
-
-      {currentlyWatching && currentlyWatching.length > 0 && (
-        <div className="flex flex-col gap-2 mb-4">
-          <p className="text-xs font-bold text-emerald-600 uppercase tracking-wider flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Watching Right Now
-          </p>
-          {currentlyWatching.map((c) => (
-            <div key={c.employee_id} className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5">
-              <div>
-                <p className="text-sm font-bold text-foreground">{c.advisor_name}</p>
-                <p className="text-xs text-muted-foreground">{c.cx_id}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-sm font-semibold text-emerald-700">{c.video_title ?? "a video"}</p>
-                <p className="text-[11px] text-muted-foreground">{c.category}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {!summaries ? (
-        <p className="text-sm text-muted-foreground py-4 text-center">Loading...</p>
-      ) : summaries.length === 0 ? (
-        <p className="text-sm text-muted-foreground py-4 text-center">No video activity reported yet.</p>
-      ) : (
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-2">
-            <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Per Advisor -- click for quiz attempt details</p>
-            {summaries.map((s) => {
-              const advisorAttempts = (quizAttempts ?? []).filter((q) => q.employee_id === s.employee_id);
-              const isExpanded = expandedAdvisor === s.employee_id;
-              return (
-                <div key={s.employee_id} className="border border-border rounded-xl overflow-hidden">
-                  <button
-                    onClick={() => setExpandedAdvisor(isExpanded ? null : s.employee_id)}
-                    className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-muted/50 transition-colors"
-                  >
-                    <div className="text-left">
-                      <p className="text-sm font-bold text-foreground">{s.advisor_name}</p>
-                      <p className="text-xs text-muted-foreground">{s.cx_id}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div className="text-right">
-                        <p className="text-sm font-bold text-foreground">{s.videos_completed} video{s.videos_completed === 1 ? "" : "s"}</p>
-                        <p className="text-[11px] text-muted-foreground">Last: {new Date(s.last_activity).toLocaleString()}</p>
-                      </div>
-                      <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${isExpanded ? "rotate-180" : ""}`} />
-                    </div>
-                  </button>
-                  {isExpanded && (
-                    <div className="px-4 pb-3 pt-1 border-t border-border bg-muted/20 flex flex-col gap-1.5">
-                      {advisorAttempts.length === 0 ? (
-                        <p className="text-xs text-muted-foreground py-2">No quiz attempts logged yet for this advisor.</p>
-                      ) : (
-                        advisorAttempts.map((qa) => (
-                          <div key={qa.video_id} className="flex items-center justify-between text-xs py-1">
-                            <span className="text-foreground font-medium">{qa.video_title ?? `Video #${qa.video_id}`}</span>
-                            <span className="text-muted-foreground">
-                              {qa.attempt_count} attempt{qa.attempt_count === 1 ? "" : "s"} · {qa.passed_count} passed
-                            </span>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {recent && recent.length > 0 && (
-            <div className="flex flex-col gap-2">
-              <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Recent Completions</p>
-              {recent.slice(0, 8).map((r, i) => (
-                <div key={i} className="flex items-center justify-between text-xs px-1">
-                  <span className="text-foreground"><span className="font-semibold">{r.advisor_name}</span> finished <span className="font-semibold">{r.video_title ?? "a video"}</span></span>
-                  <span className="text-muted-foreground shrink-0 ml-2">{new Date(r.completed_at).toLocaleDateString()}</span>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
     </div>
@@ -1443,7 +1435,7 @@ function DashboardContent() {
 
             <BatchCreationPanel />
 
-            <VideoActivityPanel />
+            <EngagementPanel />
 
             {/* Filters */}
             <div className="flex flex-col sm:flex-row items-center gap-3 mt-2">

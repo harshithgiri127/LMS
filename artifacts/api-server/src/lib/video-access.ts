@@ -56,6 +56,10 @@ async function init() {
     )
   `);
 
+  // "Video quiz" switch per batch. Existing batches stay OFF (no change for people already
+  // training); batches created from now on are switched ON by default.
+  await db.execute(sql`ALTER TABLE batch_video_access ADD COLUMN IF NOT EXISTS quiz_enabled BOOLEAN NOT NULL DEFAULT FALSE`);
+
   if (isFirstRun) {
     // One-time migration: every batch that already exists keeps seeing everything it could see
     // before this feature, so current trainees are not locked out on the day it is deployed.
@@ -83,14 +87,32 @@ export async function getBatchCategories(batchName: string | null): Promise<stri
   return sanitizeCategories(raw.split(",").filter(Boolean));
 }
 
-export async function setBatchCategories(batchName: string, categories: string[]): Promise<void> {
+export async function getBatchQuizEnabled(batchName: string | null): Promise<boolean> {
+  await ensureVideoAccessSetup();
+  const key = batchName?.trim() || NO_BATCH;
+  const rows = await db.execute(sql`SELECT quiz_enabled FROM batch_video_access WHERE batch_name = ${key}`);
+  return (rows.rows[0] as { quiz_enabled: boolean } | undefined)?.quiz_enabled === true;
+}
+
+// quizEnabled: true/false sets the batch's "video quiz" switch; undefined leaves it as it is
+// (a brand-new batch row starts OFF unless told otherwise).
+export async function setBatchCategories(batchName: string, categories: string[], quizEnabled?: boolean): Promise<void> {
   await ensureVideoAccessSetup();
   const key = batchName.trim() || NO_BATCH;
   const value = sanitizeCategories(categories).join(",");
+  const quiz = quizEnabled === true;
+  if (quizEnabled === undefined) {
+    await db.execute(sql`
+      INSERT INTO batch_video_access (batch_name, allowed_categories, updated_at)
+      VALUES (${key}, ${value}, NOW())
+      ON CONFLICT (batch_name) DO UPDATE SET allowed_categories = ${value}, updated_at = NOW()
+    `);
+    return;
+  }
   await db.execute(sql`
-    INSERT INTO batch_video_access (batch_name, allowed_categories, updated_at)
-    VALUES (${key}, ${value}, NOW())
-    ON CONFLICT (batch_name) DO UPDATE SET allowed_categories = ${value}, updated_at = NOW()
+    INSERT INTO batch_video_access (batch_name, allowed_categories, quiz_enabled, updated_at)
+    VALUES (${key}, ${value}, ${quiz}, NOW())
+    ON CONFLICT (batch_name) DO UPDATE SET allowed_categories = ${value}, quiz_enabled = ${quiz}, updated_at = NOW()
   `);
 }
 
@@ -128,16 +150,22 @@ export type AccessSummary = {
   unrestricted: boolean;
   allowedCategories: string[];
   completedVideoIds: number[];
+  quizEnabled: boolean; // show the per-video quiz after Win-back videos (new batches)
 };
 
 export async function getAccessSummary(employeeDbId: number, role: string): Promise<AccessSummary> {
   await ensureVideoAccessSetup();
   const completed = [...(await getCompletedVideoIds(employeeDbId))];
   if (hasFullVideoAccess(role)) {
-    return { unrestricted: true, allowedCategories: [...VIDEO_CATEGORIES], completedVideoIds: completed };
+    return { unrestricted: true, allowedCategories: [...VIDEO_CATEGORIES], completedVideoIds: completed, quizEnabled: false };
   }
   const batchName = await getBatchName(employeeDbId);
-  return { unrestricted: false, allowedCategories: await getBatchCategories(batchName), completedVideoIds: completed };
+  return {
+    unrestricted: false,
+    allowedCategories: await getBatchCategories(batchName),
+    completedVideoIds: completed,
+    quizEnabled: await getBatchQuizEnabled(batchName),
+  };
 }
 
 export type GateResult = { ok: true } | { ok: false; status: number; error: string };

@@ -22,6 +22,7 @@ import arcadeGameRouter from "./arcade-game";
 import edBotRouter from "./ed-bot";
 import videoProgressRouter from "./video-progress";
 import batchManagementRouter from "./batch-management";
+import downloadsRouter from "./downloads";
 
 const router: IRouter = Router();
 
@@ -48,5 +49,6 @@ router.use(arcadeGameRouter);
 router.use(edBotRouter);
 router.use(videoProgressRouter);
 router.use(batchManagementRouter);
+router.use(downloadsRouter);
 
 export default router;

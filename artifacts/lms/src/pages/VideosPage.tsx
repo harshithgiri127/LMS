@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { Link } from "wouter";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { useListCourses, useGetMyProgress } from "@workspace/api-client-react";
 import useAuth from "@/hooks/use-auth";
@@ -52,7 +53,11 @@ interface Video {
 }
 
 // What the signed-in person is allowed to see, straight from the server (see /api/video-access/me).
+import { WinbackQuiz } from "@/components/lms/WinbackQuiz";
+import { WINBACK_VIDEO_QUIZZES } from "@/lib/winback-video-quizzes";
+
 interface VideoAccess {
+  quizEnabled?: boolean; // per-video quiz after Win-back videos (switched on for new batches)
   unrestricted: boolean; // trainers / admins: everything open
   allowedCategories: string[]; // sections the advisor's batch has been given
   completedVideoIds: number[]; // server-side completion record
@@ -991,8 +996,12 @@ function EDFundamentalsQuiz({
 }
 
 // --- Video Player Modal ---
-function VideoPlayerModal({ video, onClose, onComplete, freePlayback = false }: { video: Video; onClose: () => void; onComplete?: () => void; freePlayback?: boolean }) {
+function VideoPlayerModal({ video, onClose, onComplete, freePlayback = false, quizEnabled = false }: { video: Video; onClose: () => void; onComplete?: () => void; freePlayback?: boolean; quizEnabled?: boolean }) {
   const [quizStarted, setQuizStarted] = useState(false);
+  // Win-back per-video quiz: only for advisors in a batch that has it switched on, and only the
+  // first time (an already-completed video can be rewatched freely without the quiz).
+  const winbackItems = !freePlayback && quizEnabled && !video.isCompleted ? WINBACK_VIDEO_QUIZZES[video.id] : undefined;
+  const [winbackPassed, setWinbackPassed] = useState(false);
   const [videoCompleted, setVideoCompleted] = useState(false);
   const [quizQuestions] = useState(() => shuffleArray(video.quiz ?? []));
   const [quizQuestionIndex, setQuizQuestionIndex] = useState(0);
@@ -1027,6 +1036,7 @@ function VideoPlayerModal({ video, onClose, onComplete, freePlayback = false }: 
       if (!player || player.ended) return;
       if (document.hidden) {
         if (!player.paused) {
+          push("tab_hidden", undefined, player.currentTime);
           player.pause();
           player.currentTime = 0;
           lastAllowedTime.current = 0;
@@ -1054,21 +1064,43 @@ function VideoPlayerModal({ video, onClose, onComplete, freePlayback = false }: 
   const [videoError, setVideoError] = useState<string | null>(null);
   const [videoLoading, setVideoLoading] = useState<boolean>(!video.videoUrl && !!video.videoKey);
 
-  // Report "currently watching this video" to the backend every 15s, so the Trainer Dashboard
-  // can show real-time activity. Stops once the video (or its case scenario) has completed.
+  // Watch tracking. Every signal (open, play, pause, back-seek, blocked skip, tab switch, watched
+  // seconds, quiz answers) is queued here and sent in one batch every 8s -- the same call also
+  // keeps the trainer's "watching now" status live. Trainers/admins testing a video are not tracked.
+  const trackedEvents = useRef<{ type: string; pos?: number; extra?: Record<string, unknown>; at: number }[]>([]);
+  const watchedAcc = useRef(0);
+  const lastTime = useRef(0);
+  const posRef = useRef(0);
+  const push = (type: string, extra?: Record<string, unknown>, pos?: number) => {
+    if (freePlayback) return;
+    trackedEvents.current.push({ type, pos: pos ?? mainVideoRef.current?.currentTime, extra, at: Date.now() });
+  };
+  const flushEvents = (closing = false) => {
+    if (!token || freePlayback) return;
+    if (watchedAcc.current >= 0.5) {
+      trackedEvents.current.push({ type: "watch", extra: { secs: Math.round(watchedAcc.current * 10) / 10 }, at: Date.now() });
+      watchedAcc.current = 0;
+    }
+    const batch = trackedEvents.current.splice(0, 100);
+    if (closing) batch.push({ type: "close", pos: posRef.current, at: Date.now() });
+    fetch("/api/video-progress/events", {
+      method: "POST",
+      keepalive: true,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ videoId: video.id, videoTitle: video.title, category: video.category, position: posRef.current, events: batch }),
+    }).catch(() => { trackedEvents.current.unshift(...batch.filter((e) => e.type !== "close")); });
+  };
   useEffect(() => {
-    if (!token || videoCompleted) return;
-    const sendHeartbeat = () => {
-      fetch("/api/video-progress/heartbeat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ videoId: video.id, videoTitle: video.title, category: video.category }),
-      }).catch(() => { /* best-effort */ });
+    if (!token || freePlayback) return;
+    push("open", { alreadyCompleted: video.isCompleted === true }, 0);
+    flushEvents();
+    const interval = setInterval(() => flushEvents(), 8000);
+    return () => {
+      clearInterval(interval);
+      flushEvents(true);
     };
-    sendHeartbeat();
-    const interval = setInterval(sendHeartbeat, 15000);
-    return () => clearInterval(interval);
-  }, [token, video.id, video.title, video.category, videoCompleted]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, video.id]);
 
 
   useEffect(() => {
@@ -1124,7 +1156,7 @@ function VideoPlayerModal({ video, onClose, onComplete, freePlayback = false }: 
   const [caseScenarioUrl, setCaseScenarioUrl] = useState<string | null>(null);
   const [caseScenarioLoading, setCaseScenarioLoading] = useState(false);
   const [caseScenarioError, setCaseScenarioError] = useState<string | null>(null);
-  const canClose = !requiresCompletion || (videoCompleted && !video.quizMode && caseScenarioPhase !== "intro" && caseScenarioPhase !== "playing");
+  const canClose = !requiresCompletion || (videoCompleted && !video.quizMode && !(winbackItems && !winbackPassed) && caseScenarioPhase !== "intro" && caseScenarioPhase !== "playing");
 
   // Called wherever the flow previously just closed/completed -- inserts the Case Scenario
   // step first if this video has one and it hasn't played yet, otherwise completes as before.
@@ -1252,6 +1284,7 @@ function VideoPlayerModal({ video, onClose, onComplete, freePlayback = false }: 
                   disablePictureInPicture
                   onContextMenu={(event) => event.preventDefault()}
                   onLoadedMetadata={(event) => {
+                    push("play", { duration: Math.round(event.currentTarget.duration), initial: true }, 0);
                     event.currentTarget.playbackRate = freePlayback ? playbackSpeed : 1;
                     lastAllowedTime.current = 0;
                   }}
@@ -1263,6 +1296,13 @@ function VideoPlayerModal({ video, onClose, onComplete, freePlayback = false }: 
                       lastAllowedTime.current = Math.max(lastAllowedTime.current, event.currentTarget.currentTime);
                     }
                     const { currentTime, duration } = event.currentTarget;
+                    // Count only real playing time: small forward steps while playing, never seeks.
+                    const step = currentTime - lastTime.current;
+                    if (!event.currentTarget.seeking && !event.currentTarget.paused && step > 0 && step < 2) {
+                      watchedAcc.current += step;
+                    }
+                    lastTime.current = currentTime;
+                    posRef.current = currentTime;
                     if (duration && !Number.isNaN(duration)) {
                       setPlaybackPercent(Math.min(100, Math.round((currentTime / duration) * 100)));
                     }
@@ -1273,7 +1313,10 @@ function VideoPlayerModal({ video, onClose, onComplete, freePlayback = false }: 
                     // Only block seeking FORWARD past the furthest point actually watched.
                     // Seeking backward (to rewatch something) is always allowed.
                     if (player.currentTime > lastAllowedTime.current + 0.25) {
+                      push("seek_forward_blocked", { attemptedTo: Math.round(player.currentTime) }, lastAllowedTime.current);
                       player.currentTime = lastAllowedTime.current;
+                    } else if (player.currentTime < lastTime.current - 1) {
+                      push("seek_back", { from: Math.round(lastTime.current) }, player.currentTime);
                     }
                   }}
                   onRateChange={(event) => {
@@ -1288,12 +1331,19 @@ function VideoPlayerModal({ video, onClose, onComplete, freePlayback = false }: 
                       if (player.volume === 0) player.volume = 1;
                     }
                   }}
-                  onPlay={() => setIsPlaying(true)}
-                  onPause={() => setIsPlaying(false)}
+                  onPlay={() => { setIsPlaying(true); push("play"); }}
+                  onPause={(event) => {
+                    setIsPlaying(false);
+                    if (!event.currentTarget.ended && !document.hidden) push("pause");
+                  }}
                   className="w-full h-full"
                   onEnded={() => {
+                    push("ended");
+                    flushEvents();
                     setVideoCompleted(true);
-                    if (video.quiz && !freePlayback) {
+                    if (winbackItems) {
+                      setQuizStarted(true);
+                    } else if (video.quiz && !freePlayback) {
                       setQuizStarted(true);
                     } else {
                       advanceAfterMainContent();
@@ -1405,7 +1455,29 @@ function VideoPlayerModal({ video, onClose, onComplete, freePlayback = false }: 
             )}
           </>
         ) : (
-          video.quizMode === "replay-on-wrong" ? (
+          winbackItems ? (
+            <WinbackQuiz
+              videoTitle={video.title}
+              items={winbackItems}
+              onStart={() => push("quiz_start")}
+              onAnswer={(question, correct) => push("quiz_answer", { q: question.slice(0, 180), correct })}
+              onSubmit={(score, total, passed) => {
+                push("quiz_submit", { score, total, passed });
+                flushEvents();
+                if (token) {
+                  fetch("/api/video-progress/quiz-attempt", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+                    body: JSON.stringify({ videoId: video.id, videoTitle: video.title, passed, score, total }),
+                  }).catch(() => { /* best-effort */ });
+                }
+              }}
+              onPassed={() => {
+                setWinbackPassed(true);
+                advanceAfterMainContent();
+              }}
+            />
+          ) : video.quizMode === "replay-on-wrong" ? (
             <EDFundamentalsQuiz
               questions={edQuizQuestions}
               quizTitle={video.quizTitle ?? "Module 1 – ED Fundamentals | Knowledge Check"}
@@ -1963,9 +2035,19 @@ export default function VideosPage() {
             <h1 className="text-xl font-bold text-foreground">Training Videos</h1>
             <p className="text-sm text-muted-foreground mt-0.5">{completedCount} of {playableVideos.length} completed</p>
           </div>
-          <div className="text-right">
-            <p className="text-2xl font-bold text-primary">{Math.round((completedCount / playableVideos.length) * 100) || 0}%</p>
-            <p className="text-xs text-muted-foreground">Overall progress</p>
+          <div className="flex items-center gap-5">
+            <Link href={activeCategory !== "all" ? `/downloads?section=${encodeURIComponent(activeCategory)}` : "/downloads"}>
+              <span
+                className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-primary text-white text-sm font-semibold shadow-sm hover:bg-primary/90 hover:shadow-md transition-all cursor-pointer"
+                data-testid="button-downloads"
+              >
+                <Download className="w-4 h-4" /> Download
+              </span>
+            </Link>
+            <div className="text-right">
+              <p className="text-2xl font-bold text-primary">{Math.round((completedCount / playableVideos.length) * 100) || 0}%</p>
+              <p className="text-xs text-muted-foreground">Overall progress</p>
+            </div>
           </div>
         </div>
 
@@ -2102,6 +2184,7 @@ export default function VideosPage() {
         <VideoPlayerModal
           video={playingVideo}
           freePlayback={access?.unrestricted === true}
+          quizEnabled={access?.quizEnabled === true}
           onClose={() => setPlayingVideo(null)}
           onComplete={() => {
             markComplete(playingVideo.id);

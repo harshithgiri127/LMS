@@ -2,6 +2,7 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { ensureCxLoginAccounts } from "./lib/bootstrap-cx-accounts";
 import { ensureBulkAccounts } from "./lib/bootstrap-bulk-accounts";
+import { ensureStaffAccounts } from "./lib/bootstrap-staff-accounts";
 
 const rawPort = process.env["PORT"];
 
@@ -27,6 +28,11 @@ async function start(): Promise<void> {
     const createdBulkAccounts = await ensureBulkAccounts();
     if (createdBulkAccounts > 0) {
       logger.info({ createdBulkAccounts }, "Bootstrapped bulk advisor/trainer accounts");
+    }
+
+    const createdStaff = await ensureStaffAccounts();
+    if (createdStaff > 0) {
+      logger.info({ createdStaff }, "Bootstrapped trainer accounts");
     }
 
     app.listen(port, (err) => {
